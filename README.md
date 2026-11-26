@@ -94,13 +94,13 @@ The wire protocol (`PocketMacProtocol`) uses one UDP association with big-endian
 
 ## What has and hasn't been verified
 
-This prototype was written on a Linux VM without Xcode.
+This prototype was written on a Linux VM without Xcode. CI compiles it on macOS, but nothing has run on real hardware yet.
 
 | Part | Status |
 |---|---|
 | `PocketMacProtocol` (protocol, framing, reassembly, reliable input, HEVC parsing, bitrate, keyboard layout) | Built and **35 unit tests pass** with Swift 6.0.3 on Linux |
 | `project.yml` | Generated successfully with XcodeGen 2.42 on Linux; both targets link the local package |
-| `PocketMacTransport`, `Host/`, `Client/` (Network.framework, ScreenCaptureKit, VideoToolbox, AVFoundation, CGEvent, SwiftUI) | **Syntax-checked only.** Not type-checked locally. The CI `apple` job builds them on a GitHub macOS runner; see that job's status on the pull request |
+| `PocketMacTransport`, `Host/`, `Client/` (Network.framework, ScreenCaptureKit, VideoToolbox, AVFoundation, CGEvent, SwiftUI) | **Compiles** (unsigned Debug builds for macOS and generic iOS) with Xcode 16.4 on the GitHub macOS runner in CI. Package tests also pass on macOS |
 | Runtime behavior (capture, encode, decode, latency, input injection, permissions, gestures, orientation switching) | **Not tested.** Needs a real Mac and iPhone |
 
 Things most likely to need tuning on first run:
