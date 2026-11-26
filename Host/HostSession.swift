@@ -6,7 +6,7 @@ import PocketMacTransport
 
 /// Owns the network listener, the active client, and the capture → encode →
 /// send pipeline. All state is confined to `queue`.
-final class HostSession {
+final class HostSession: @unchecked Sendable {
     struct Status: Equatable {
         var isListening = false
         var port: UInt16 = PocketMacWire.defaultPort

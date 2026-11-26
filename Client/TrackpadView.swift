@@ -70,7 +70,7 @@ final class TrackpadSurfaceView: UIView, UIGestureRecognizerDelegate {
     @objc private func handleScroll(_ gesture: UIPanGestureRecognizer) {
         let t = gesture.translation(in: self)
         gesture.setTranslation(.zero, in: self)
-        let phase: ScrollPhase
+        let phase: PocketMacProtocol.ScrollPhase
         switch gesture.state {
         case .began: phase = .began
         case .changed: phase = .changed
