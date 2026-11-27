@@ -1,0 +1,17 @@
+// Shared build settings for both apps. Put personal values (team ID, TURN
+// Worker host and app token) in Config/Local.xcconfig, which is git-ignored.
+
+// iCloud container used for the device registry and signaling. Both apps
+// must use the same one. Change it if this ID is taken in your account.
+POCKETMAC_CLOUDKIT_CONTAINER = iCloud.com.ziruihao.pocketmac
+
+// Host name of your deployed TURN credential Worker, without https://
+// (e.g. pocketmac-turn.<your-subdomain>.workers.dev). Empty = no relay.
+POCKETMAC_TURN_WORKER_HOST =
+
+// Must match the Worker's APP_TOKEN secret.
+POCKETMAC_TURN_APP_TOKEN =
+
+POCKETMAC_APS_ENVIRONMENT = development
+
+#include? "Local.xcconfig"

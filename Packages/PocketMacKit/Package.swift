@@ -11,6 +11,7 @@ let package = Package(
         .library(name: "PocketMacProtocol", targets: ["PocketMacProtocol"]),
         .library(name: "PocketMacCrypto", targets: ["PocketMacCrypto"]),
         .library(name: "PocketMacConnectivity", targets: ["PocketMacConnectivity"]),
+        .library(name: "PocketMacCloud", targets: ["PocketMacCloud"]),
         .library(name: "PocketMacTransport", targets: ["PocketMacTransport"]),
     ],
     dependencies: [
@@ -35,6 +36,8 @@ let package = Package(
                 .product(name: "Crypto", package: "swift-crypto", condition: .when(platforms: [.linux])),
             ]
         ),
+        // CloudKit device registry and signaling, Keychain identity, TURN credentials (Apple platforms).
+        .target(name: "PocketMacCloud", dependencies: ["PocketMacConnectivity", "PocketMacCrypto"]),
         // Network.framework wrapper. Compiles to an empty module on Linux.
         .target(name: "PocketMacTransport", dependencies: ["PocketMacProtocol"]),
         .testTarget(name: "PocketMacProtocolTests", dependencies: ["PocketMacProtocol"]),

@@ -1,6 +1,8 @@
 import Combine
 import Foundation
 import Network
+import PocketMacCloud
+import PocketMacConnectivity
 import PocketMacProtocol
 import PocketMacTransport
 import UIKit
@@ -19,11 +21,14 @@ final class ClientSession: ObservableObject {
     @Published private(set) var hostName = ""
     @Published private(set) var streamSize = CGSize.zero
     @Published private(set) var statsText = ""
+    @Published private(set) var progressText = ""
+    @Published private(set) var connectionText = ""
 
     let renderer = VideoRenderer()
 
     private let queue = DispatchQueue(label: "pocketmac.client.session", qos: .userInteractive)
-    private var channel: DatagramChannel?
+    private var channel: MessageChannel?
+    private var initiator: RemoteSessionInitiator?
     private let reassembler = FrameReassembler()
     private var reliableSender = ReliableInputSender()
     private var timer: DispatchSourceTimer?
@@ -44,35 +49,55 @@ final class ClientSession: ObservableObject {
 
     // MARK: - Public API (main thread)
 
-    func connect(host: String, port: UInt16) {
-        let screen = UIScreen.main.nativeBounds.size
-        let hello = Hello(
-            maxStreamWidth: UInt16(clamping: Int(max(screen.width, screen.height))),
-            maxStreamHeight: UInt16(clamping: Int(min(screen.width, screen.height))),
-            deviceName: UIDevice.current.name
-        )
+    /// Connects to a paired Mac through iCloud signaling, ICE and Noise.
+    func connect(to mac: PeerDevice, cloud: CloudServices, forceRelay: Bool) {
         state = .connecting
+        progressText = "Finding a route to \(mac.name)…"
         renderer.reset()
+        let options = forceRelay ? IceAgent.Options.relayOnly : IceAgent.Options()
+        let hello = makeHello()
 
         queue.async { [self] in
             teardown(sendBye: true)
-            self.hello = hello
-            helloAcked = false
-            reassembler.reset()
-            reliableSender.reset()
-            let now = MonotonicClock.nowMicros()
-            connectStartedMicros = now
-            lastHeardMicros = now
-            lastHelloMicros = 0
-
-            let channel = DatagramChannel(host: host, port: port, queue: queue)
-            channel.onMessage = { [weak self] message in self?.handle(message) }
-            channel.onStateChange = { [weak self] state in
-                if case let .failed(error) = state { self?.fail("Connection failed: \(error)") }
+            let initiator = RemoteSessionInitiator(
+                identity: cloud.identity, host: mac, signaling: cloud.directory, servers: cloud.iceServers,
+                options: options, queue: queue
+            )
+            initiator.onProgress = { [weak self] progress in
+                let text: String
+                switch progress {
+                case .gathering: text = "Finding a route to \(mac.name)…"
+                case .waitingForAnswer: text = "Waiting for \(mac.name) to answer…"
+                case .connecting: text = "Connecting securely…"
+                }
+                DispatchQueue.main.async { self?.progressText = text }
             }
-            channel.start()
-            self.channel = channel
-            startTimer()
+            self.initiator = initiator
+            initiator.start { [weak self, weak initiator] result in
+                guard let self, let initiator, self.initiator === initiator else { return }
+                self.initiator = nil
+                switch result {
+                case let .success(channel):
+                    self.adopt(channel, hello: hello)
+                case .failure(.cancelled):
+                    break
+                case let .failure(error):
+                    self.fail(error.description)
+                }
+            }
+        }
+    }
+
+    /// Debug mode: plaintext UDP to a typed address on the local network.
+    func connect(host: String, port: UInt16) {
+        state = .connecting
+        progressText = "Connecting to \(host)…"
+        renderer.reset()
+        let hello = makeHello()
+
+        queue.async { [self] in
+            teardown(sendBye: true)
+            adopt(DatagramChannel(host: host, port: port, queue: queue), hello: hello)
         }
     }
 
@@ -80,6 +105,35 @@ final class ClientSession: ObservableObject {
         queue.async { [self] in teardown(sendBye: true) }
         state = .idle
         renderer.reset()
+    }
+
+    /// Main thread only (reads UIScreen).
+    private func makeHello() -> Hello {
+        let screen = UIScreen.main.nativeBounds.size
+        return Hello(
+            maxStreamWidth: UInt16(clamping: Int(max(screen.width, screen.height))),
+            maxStreamHeight: UInt16(clamping: Int(min(screen.width, screen.height))),
+            deviceName: UIDevice.current.name
+        )
+    }
+
+    private func adopt(_ channel: MessageChannel, hello: Hello) {
+        self.hello = hello
+        helloAcked = false
+        reassembler.reset()
+        reliableSender.reset()
+        let now = MonotonicClock.nowMicros()
+        connectStartedMicros = now
+        lastHeardMicros = now
+        lastHelloMicros = 0
+
+        channel.onMessage = { [weak self] message in self?.handle(message) }
+        channel.onClose = { [weak self] reason in self?.fail(reason) }
+        channel.start()
+        self.channel = channel
+        let description = channel.isEncrypted ? channel.remoteDescription : "Unencrypted, \(channel.remoteDescription)"
+        DispatchQueue.main.async { [weak self] in self?.connectionText = description }
+        startTimer()
     }
 
     /// Safe to call from any thread.
@@ -112,7 +166,9 @@ final class ClientSession: ObservableObject {
                 lastHelloMicros = now
             }
             if now &- connectStartedMicros > 10_000_000 {
-                fail("No answer from the Mac. Check the address, that PocketMac is running, and the firewall.")
+                fail(channel.isEncrypted
+                    ? "Connected, but the Mac did not start streaming. Check PocketMac's Screen Recording permission on the Mac."
+                    : "No answer from the Mac. Check the address, that unencrypted LAN connections are enabled in PocketMac's Debug menu, and the firewall.")
             }
             return
         }
@@ -224,6 +280,8 @@ final class ClientSession: ObservableObject {
     }
 
     private func teardown(sendBye: Bool) {
+        initiator?.cancel()
+        initiator = nil
         timer?.cancel()
         timer = nil
         if let channel {

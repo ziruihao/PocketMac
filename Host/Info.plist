@@ -26,5 +26,11 @@
 	<true/>
 	<key>NSHumanReadableCopyright</key>
 	<string></string>
+	<key>PocketMacCloudKitContainer</key>
+	<string>$(POCKETMAC_CLOUDKIT_CONTAINER)</string>
+	<key>PocketMacTurnAppToken</key>
+	<string>$(POCKETMAC_TURN_APP_TOKEN)</string>
+	<key>PocketMacTurnWorkerHost</key>
+	<string>$(POCKETMAC_TURN_WORKER_HOST)</string>
 </dict>
 </plist>

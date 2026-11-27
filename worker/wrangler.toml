@@ -1,4 +1,5 @@
 name = "pocketmac-turn"
+workers_dev = true
 main = "src/index.js"
 compatibility_date = "2025-11-01"
 

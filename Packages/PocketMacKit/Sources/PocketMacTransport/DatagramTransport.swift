@@ -3,11 +3,13 @@ import Foundation
 import Network
 import PocketMacProtocol
 
-/// One UDP association between host and client carrying `Message` datagrams.
-public final class DatagramChannel {
+/// One plaintext UDP association between host and client carrying `Message`
+/// datagrams. Only used for the manual-IP LAN debug mode.
+public final class DatagramChannel: MessageChannel {
     public let connection: NWConnection
     public var onMessage: ((Message) -> Void)?
-    public var onStateChange: ((NWConnection.State) -> Void)?
+    public var onClose: ((String) -> Void)?
+    public let isEncrypted = false
 
     private let queue: DispatchQueue
 
@@ -37,7 +39,12 @@ public final class DatagramChannel {
 
     public func start() {
         connection.stateUpdateHandler = { [weak self] state in
-            self?.onStateChange?(state)
+            guard let self else { return }
+            if case let .failed(error) = state {
+                let onClose = self.onClose
+                self.onClose = nil
+                onClose?("Connection failed: \(error)")
+            }
         }
         connection.start(queue: queue)
         receiveNext()
@@ -58,6 +65,7 @@ public final class DatagramChannel {
 
     public func cancel() {
         connection.stateUpdateHandler = nil
+        onClose = nil
         connection.cancel()
     }
 
@@ -66,6 +74,7 @@ public final class DatagramChannel {
     public func close(sending message: Message) {
         connection.stateUpdateHandler = nil
         onMessage = nil
+        onClose = nil
         let connection = self.connection
         connection.send(content: message.encode(), completion: .contentProcessed { _ in
             connection.cancel()

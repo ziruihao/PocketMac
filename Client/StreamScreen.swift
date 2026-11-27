@@ -82,9 +82,13 @@ private struct SessionBadge: View {
     var body: some View {
         HStack(spacing: 6) {
             if expanded {
-                Text(session.statsText)
-                    .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(.white)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(session.statsText)
+                    Text(session.connectionText)
+                        .foregroundStyle(.white.opacity(0.7))
+                }
+                .font(.system(size: 11, design: .monospaced))
+                .foregroundStyle(.white)
                 Button("Disconnect") { session.disconnect() }
                     .font(.system(size: 12, weight: .semibold))
             }
