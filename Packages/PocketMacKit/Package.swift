@@ -9,12 +9,25 @@ let package = Package(
     ],
     products: [
         .library(name: "PocketMacProtocol", targets: ["PocketMacProtocol"]),
+        .library(name: "PocketMacCrypto", targets: ["PocketMacCrypto"]),
         .library(name: "PocketMacTransport", targets: ["PocketMacTransport"]),
+    ],
+    dependencies: [
+        // Only linked on Linux, where CryptoKit is unavailable; Apple builds use CryptoKit.
+        .package(url: "https://github.com/apple/swift-crypto.git", "3.0.0"..<"4.0.0"),
     ],
     targets: [
         .target(name: "PocketMacProtocol"),
+        // Noise KK handshake and authenticated datagram encryption with per-device keys.
+        .target(
+            name: "PocketMacCrypto",
+            dependencies: [
+                .product(name: "Crypto", package: "swift-crypto", condition: .when(platforms: [.linux])),
+            ]
+        ),
         // Network.framework wrapper. Compiles to an empty module on Linux.
         .target(name: "PocketMacTransport", dependencies: ["PocketMacProtocol"]),
         .testTarget(name: "PocketMacProtocolTests", dependencies: ["PocketMacProtocol"]),
+        .testTarget(name: "PocketMacCryptoTests", dependencies: ["PocketMacCrypto"]),
     ]
 )

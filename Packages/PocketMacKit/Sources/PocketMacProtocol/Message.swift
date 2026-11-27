@@ -4,8 +4,9 @@ public enum PocketMacWire {
     public static let magic: UInt16 = 0x504D // "PM"
     public static let version: UInt8 = 1
     public static let defaultPort: UInt16 = 50750
-    /// Keeps every datagram under the 1280-byte IPv6 minimum MTU after UDP/IP headers.
-    public static let maxDatagramSize = 1200
+    /// Keeps every datagram under the 1280-byte IPv6 minimum MTU after UDP/IPv6
+    /// headers (48), encryption (25) and a TURN Send indication (36).
+    public static let maxDatagramSize = 1160
     static let headerSize = 4
 }
 
