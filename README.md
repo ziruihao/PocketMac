@@ -48,7 +48,7 @@ Edit `Config/Local.xcconfig`:
 
 - `DEVELOPMENT_TEAM`: your 10-character team ID (developer.apple.com > Account > Membership details).
 - `POCKETMAC_TURN_WORKER_HOST` and `POCKETMAC_TURN_APP_TOKEN`: fill in after step 3. Leave them empty to run without a relay.
-- If the bundle IDs `com.ziruihao.PocketMac.host` / `.client` or the container `iCloud.com.ziruihao.PocketMac` are taken in your account, change `PRODUCT_BUNDLE_IDENTIFIER` in `project.yml` and set `POCKETMAC_CLOUDKIT_CONTAINER` in `Local.xcconfig`. Container IDs must start with `iCloud.`.
+- If the bundle IDs `com.ziruihao.PocketMac.host` / `.client` or the container `iCloud.com.ziruihao.pocketmac` are taken in your account, change `PRODUCT_BUNDLE_IDENTIFIER` in `project.yml` and set `POCKETMAC_CLOUDKIT_CONTAINER` in `Local.xcconfig`. Container IDs must start with `iCloud.`.
 
 `Local.xcconfig` is git-ignored, so the TURN app token stays out of the repo.
 
@@ -56,7 +56,7 @@ Edit `Config/Local.xcconfig`:
 
 Both apps share one CloudKit container. They store each device's public key in your **private** database (only your Apple ID can read it) and exchange connection offers through it.
 
-1. In [Certificates, Identifiers & Profiles](https://developer.apple.com/account/resources/identifiers/list/cloudContainer), click **+**, choose **iCloud Containers**, and register `iCloud.com.ziruihao.PocketMac` (or your own ID from step 1).
+1. In [Certificates, Identifiers & Profiles](https://developer.apple.com/account/resources/identifiers/list/cloudContainer), click **+**, choose **iCloud Containers**, and register `iCloud.com.ziruihao.pocketmac` (or your own ID from step 1).
 2. Generate and open the project:
 
    ```bash

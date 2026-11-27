@@ -3,7 +3,7 @@
 
 // iCloud container used for the device registry and signaling. Both apps
 // must use the same one. Change it if this ID is taken in your account.
-POCKETMAC_CLOUDKIT_CONTAINER = iCloud.com.ziruihao.PocketMac
+POCKETMAC_CLOUDKIT_CONTAINER = iCloud.com.ziruihao.pocketmac
 
 // Host name of your deployed TURN credential Worker, without https://
 // (e.g. pocketmac-turn.<your-subdomain>.workers.dev). Empty = no relay.
