@@ -12,17 +12,17 @@ NS_ASSUME_NONNULL_BEGIN
 
 @property (class, readonly) BOOL isSupported;
 @property (readonly) CGDirectDisplayID displayID;
-@property (readonly) NSUInteger maxPixelWidth;
-@property (readonly) NSUInteger maxPixelHeight;
+@property (readonly) NSInteger maxPixelWidth;
+@property (readonly) NSInteger maxPixelHeight;
 
 /// The mode is `pointWidth`×`pointHeight`; with `hiDPI` its backing store is
 /// twice that in pixels. `maxPixelWidth`×`maxPixelHeight` bounds later modes.
 /// `terminationHandler` runs on the main queue if macOS removes the display.
 - (nullable instancetype)initWithName:(NSString *)name
-                           pointWidth:(NSUInteger)pointWidth
-                          pointHeight:(NSUInteger)pointHeight
-                        maxPixelWidth:(NSUInteger)maxPixelWidth
-                       maxPixelHeight:(NSUInteger)maxPixelHeight
+                           pointWidth:(NSInteger)pointWidth
+                          pointHeight:(NSInteger)pointHeight
+                        maxPixelWidth:(NSInteger)maxPixelWidth
+                       maxPixelHeight:(NSInteger)maxPixelHeight
                                 hiDPI:(BOOL)hiDPI
                           refreshRate:(double)refreshRate
                     sizeInMillimeters:(CGSize)sizeInMillimeters
@@ -32,8 +32,8 @@ NS_ASSUME_NONNULL_BEGIN
 
 /// Switches the display to a new mode in place. Returns NO when the mode does
 /// not fit the max pixel size or macOS rejects it.
-- (BOOL)applyPointWidth:(NSUInteger)pointWidth
-            pointHeight:(NSUInteger)pointHeight
+- (BOOL)applyPointWidth:(NSInteger)pointWidth
+            pointHeight:(NSInteger)pointHeight
                   hiDPI:(BOOL)hiDPI
             refreshRate:(double)refreshRate
     NS_SWIFT_NAME(apply(pointWidth:pointHeight:hiDPI:refreshRate:));

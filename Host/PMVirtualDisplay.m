@@ -53,16 +53,16 @@ static const unsigned int kSerialNumber = 0x0001;
 }
 
 - (nullable instancetype)initWithName:(NSString *)name
-                           pointWidth:(NSUInteger)pointWidth
-                          pointHeight:(NSUInteger)pointHeight
-                        maxPixelWidth:(NSUInteger)maxPixelWidth
-                       maxPixelHeight:(NSUInteger)maxPixelHeight
+                           pointWidth:(NSInteger)pointWidth
+                          pointHeight:(NSInteger)pointHeight
+                        maxPixelWidth:(NSInteger)maxPixelWidth
+                       maxPixelHeight:(NSInteger)maxPixelHeight
                                 hiDPI:(BOOL)hiDPI
                           refreshRate:(double)refreshRate
                     sizeInMillimeters:(CGSize)sizeInMillimeters
                    terminationHandler:(nullable void (^)(void))terminationHandler {
     self = [super init];
-    if (!self || !PMVirtualDisplay.isSupported) {
+    if (!self || !PMVirtualDisplay.isSupported || maxPixelWidth <= 0 || maxPixelHeight <= 0) {
         return nil;
     }
 
@@ -98,18 +98,18 @@ static const unsigned int kSerialNumber = 0x0001;
     return self.display.displayID;
 }
 
-- (BOOL)applyPointWidth:(NSUInteger)pointWidth
-            pointHeight:(NSUInteger)pointHeight
+- (BOOL)applyPointWidth:(NSInteger)pointWidth
+            pointHeight:(NSInteger)pointHeight
                   hiDPI:(BOOL)hiDPI
             refreshRate:(double)refreshRate {
-    NSUInteger backing = hiDPI ? 2 : 1;
-    if (pointWidth == 0 || pointHeight == 0
+    NSInteger backing = hiDPI ? 2 : 1;
+    if (pointWidth <= 0 || pointHeight <= 0
         || pointWidth * backing > self.maxPixelWidth
         || pointHeight * backing > self.maxPixelHeight) {
         return NO;
     }
     CGVirtualDisplayMode *mode = [(CGVirtualDisplayMode *)[NSClassFromString(@"CGVirtualDisplayMode") alloc]
-        initWithWidth:pointWidth height:pointHeight refreshRate:refreshRate];
+        initWithWidth:(NSUInteger)pointWidth height:(NSUInteger)pointHeight refreshRate:refreshRate];
     CGVirtualDisplaySettings *settings = [[NSClassFromString(@"CGVirtualDisplaySettings") alloc] init];
     settings.modes = mode ? @[ mode ] : @[];
     settings.hiDPI = hiDPI ? 1 : 0;
