@@ -49,8 +49,11 @@ final class IceAgentTests: XCTestCase {
         let hostReady = expectation(description: "host handshake")
         let gotHello = expectation(description: "host got hello")
         let gotAck = expectation(description: "client got ack")
-        let hello = Hello(maxStreamWidth: 2000, maxStreamHeight: 1000, deviceName: "Phone")
-        let ack = HelloAck(sessionID: 7, streamWidth: 1920, streamHeight: 1080, hostName: "Mac")
+        let hello = Hello(
+            maxStreamWidth: 2000, maxStreamHeight: 1000, deviceName: "Phone",
+            viewport: Viewport(revision: 0, widthPoints: 400, heightPoints: 300, scale: 2)
+        )
+        let ack = HelloAck(sessionID: 7, streamWidth: 1920, streamHeight: 1080, viewportRevision: 0, hostName: "Mac")
 
         queue.async {
             hostChannel.onMessage = { message in

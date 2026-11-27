@@ -66,7 +66,10 @@ final class RemoteConnectorTests: XCTestCase {
                 clientChannel = channel
                 XCTAssertTrue(channel.isEncrypted)
                 XCTAssertEqual(channel.path?.isRelayed, false)
-                channel.send(.hello(Hello(maxStreamWidth: 100, maxStreamHeight: 50, deviceName: "iPhone Duo")))
+                channel.send(.hello(Hello(
+                    maxStreamWidth: 100, maxStreamHeight: 50, deviceName: "iPhone Duo",
+                    viewport: Viewport(revision: 0, widthPoints: 100, heightPoints: 50, scale: 2)
+                )))
                 clientConnected.fulfill()
             case let .failure(error):
                 XCTFail("connect failed: \(error)")
