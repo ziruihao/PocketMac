@@ -1,0 +1,42 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  protocol-linux:
+    name: Protocol package (Linux)
+    runs-on: ubuntu-24.04
+    container: swift:6.0
+    steps:
+      - uses: actions/checkout@v4
+      - name: swift test
+        working-directory: Packages/PocketMacKit
+        run: swift test
+
+  apple:
+    name: Apps (macOS runner, unsigned)
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Show Xcode
+        run: xcodebuild -version
+      - name: Package tests (includes Network.framework transport)
+        working-directory: Packages/PocketMacKit
+        run: swift test
+      - name: Generate Xcode project
+        run: |
+          brew install xcodegen
+          xcodegen generate
+      - name: Build macOS host
+        run: |
+          xcodebuild -quiet -project PocketMac.xcodeproj -scheme PocketMacHost \
+            -destination 'generic/platform=macOS' -configuration Debug \
+            CODE_SIGNING_ALLOWED=NO build
+      - name: Build iOS client
+        run: |
+          xcodebuild -quiet -project PocketMac.xcodeproj -scheme PocketMacClient \
+            -destination 'generic/platform=iOS' -configuration Debug \
+            CODE_SIGNING_ALLOWED=NO build
