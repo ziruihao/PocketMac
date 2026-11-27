@@ -83,3 +83,39 @@ public enum StreamGeometry {
         return (max(w, 2), max(h, 2))
     }
 }
+
+/// Sizes the host's virtual display to the client's viewport at native pixels.
+public enum VirtualDisplayGeometry {
+    public struct Size: Equatable {
+        public var pixelWidth: Int
+        public var pixelHeight: Int
+        public var pointWidth: Int { pixelWidth / backingScale }
+        public var pointHeight: Int { pixelHeight / backingScale }
+
+        public init(pixelWidth: Int, pixelHeight: Int) {
+            self.pixelWidth = pixelWidth
+            self.pixelHeight = pixelHeight
+        }
+    }
+
+    /// macOS HiDPI modes are always 2 pixels per point; there is no 3x mode.
+    public static let backingScale = 2
+    /// Smallest edge, in points, that still leaves room for the menu bar and a window.
+    public static let minPointDimension = 320
+
+    /// The viewport's pixel size, scaled down to fit `maxPixelDimension` and
+    /// rounded down to whole points. Never smaller than `minPointDimension`.
+    public static func size(for viewport: Viewport, maxPixelDimension: Int) -> Size {
+        let fitted = StreamGeometry.fit(
+            width: max(viewport.pixelWidth, 1),
+            height: max(viewport.pixelHeight, 1),
+            maxWidth: maxPixelDimension,
+            maxHeight: maxPixelDimension
+        )
+        let minPixels = minPointDimension * backingScale
+        func round(_ pixels: Int) -> Int {
+            max(pixels / backingScale * backingScale, minPixels)
+        }
+        return Size(pixelWidth: round(fitted.width), pixelHeight: round(fitted.height))
+    }
+}

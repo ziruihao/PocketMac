@@ -76,6 +76,9 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.ziruihao.PocketMac.host
         ENABLE_HARDENED_RUNTIME: YES
         GENERATE_INFOPLIST_FILE: NO
+        # Exposes the Objective-C wrapper around the private CGVirtualDisplay API.
+        SWIFT_OBJC_BRIDGING_HEADER: Host/PocketMacHost-Bridging-Header.h
+        CLANG_ENABLE_OBJC_ARC: YES
     scheme: {}
 
   PocketMacClient:

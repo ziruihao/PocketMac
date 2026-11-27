@@ -34,6 +34,9 @@ final class ClientSession: ObservableObject {
     private var timer: DispatchSourceTimer?
 
     private var hello: Hello?
+    private var viewport = Viewport(revision: 0, widthPoints: 1, heightPoints: 1, scale: 1)
+    private var ackedViewportRevision: UInt16 = 0
+    private var lastViewportSentMicros: UInt64 = 0
     private var helloAcked = false
     private var lastHelloMicros: UInt64 = 0
     private var lastPingMicros: UInt64 = 0
@@ -107,18 +110,49 @@ final class ClientSession: ObservableObject {
         renderer.reset()
     }
 
+    /// Tells the host the size of the area showing the desktop, in points, so
+    /// it can resize its virtual display. Safe to call from any thread.
+    func updateViewport(size: CGSize, scale: CGFloat) {
+        guard size.width >= 1, size.height >= 1 else { return }
+        queue.async { [self] in
+            let candidate = Self.makeViewport(revision: viewport.revision &+ 1, size: size, scale: scale)
+            guard !candidate.sameGeometry(as: viewport) else { return }
+            viewport = candidate
+            hello?.viewport = candidate
+            if helloAcked { sendViewport(now: MonotonicClock.nowMicros()) }
+        }
+    }
+
     /// Main thread only (reads UIScreen).
     private func makeHello() -> Hello {
-        let screen = UIScreen.main.nativeBounds.size
+        let screen = UIScreen.main
+        let native = screen.nativeBounds.size
+        // StreamScreen reports the exact desktop area once it lays out; until
+        // then assume its layout: the top half in portrait, everything in landscape.
+        let bounds = screen.bounds.size
+        let desktop = bounds.height > bounds.width ? CGSize(width: bounds.width, height: bounds.height / 2) : bounds
+        let initialViewport = Self.makeViewport(revision: 0, size: desktop, scale: screen.scale)
         return Hello(
-            maxStreamWidth: UInt16(clamping: Int(max(screen.width, screen.height))),
-            maxStreamHeight: UInt16(clamping: Int(min(screen.width, screen.height))),
-            deviceName: UIDevice.current.name
+            maxStreamWidth: UInt16(clamping: Int(max(native.width, native.height))),
+            maxStreamHeight: UInt16(clamping: Int(min(native.width, native.height))),
+            deviceName: UIDevice.current.name,
+            viewport: initialViewport
+        )
+    }
+
+    private static func makeViewport(revision: UInt16, size: CGSize, scale: CGFloat) -> Viewport {
+        Viewport(
+            revision: revision,
+            widthPoints: UInt16(clamping: Int(size.width.rounded())),
+            heightPoints: UInt16(clamping: Int(size.height.rounded())),
+            scale: Float(min(max(scale, 1), 8))
         )
     }
 
     private func adopt(_ channel: MessageChannel, hello: Hello) {
         self.hello = hello
+        viewport = hello.viewport
+        ackedViewportRevision = hello.viewport.revision
         helloAcked = false
         reassembler.reset()
         reliableSender.reset()
@@ -178,6 +212,10 @@ final class ClientSession: ObservableObject {
             channel.send(retransmits.map { Message.input($0) })
         }
 
+        if ackedViewportRevision != viewport.revision, now &- lastViewportSentMicros > 300_000 {
+            sendViewport(now: now)
+        }
+
         if reassembler.expireStale(nowMicros: now, timeoutMicros: 150_000) {
             requestKeyframe(now: now)
         }
@@ -210,6 +248,7 @@ final class ClientSession: ObservableObject {
         case let .helloAck(ack):
             let firstAck = !helloAcked
             helloAcked = true
+            ackedViewportRevision = ack.viewportRevision
             let size = CGSize(width: Int(ack.streamWidth), height: Int(ack.streamHeight))
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
@@ -245,9 +284,14 @@ final class ClientSession: ObservableObject {
         case .bye:
             fail("The Mac ended the session.")
 
-        case .hello, .keyframeRequest, .input, .ping, .report:
+        case .hello, .keyframeRequest, .input, .ping, .report, .viewport:
             break
         }
+    }
+
+    private func sendViewport(now: UInt64) {
+        lastViewportSentMicros = now
+        channel?.send(.viewport(viewport))
     }
 
     private func requestKeyframe(now: UInt64) {

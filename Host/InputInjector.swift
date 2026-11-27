@@ -49,6 +49,13 @@ final class InputInjector {
 
     // MARK: - Mouse
 
+    /// Brings the pointer onto `displayID`, e.g. a virtual display that just appeared.
+    func centerCursor() {
+        let bounds = CGDisplayBounds(displayID)
+        guard !bounds.isEmpty else { return }
+        moveCursor(to: CGPoint(x: bounds.midX, y: bounds.midY), delta: (0, 0))
+    }
+
     private func cursorLocation() -> CGPoint {
         // Re-read every time so a physical mouse on the Mac stays in sync.
         CGEvent(source: nil)?.location ?? .zero

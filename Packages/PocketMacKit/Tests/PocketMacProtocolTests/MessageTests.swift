@@ -9,8 +9,10 @@ final class MessageTests: XCTestCase {
     }
 
     func testAllMessagesRoundTrip() throws {
-        try roundTrip(.hello(Hello(maxStreamWidth: 2556, maxStreamHeight: 1179, deviceName: "Ziray’s iPhone Duo")))
-        try roundTrip(.helloAck(HelloAck(sessionID: 0xDEADBEEF, streamWidth: 1920, streamHeight: 1200, hostName: "MacBook")))
+        let viewport = Viewport(revision: 3, widthPoints: 393, heightPoints: 426, scale: 3)
+        try roundTrip(.hello(Hello(maxStreamWidth: 2556, maxStreamHeight: 1179, deviceName: "Ziray’s iPhone Duo", viewport: viewport)))
+        try roundTrip(.helloAck(HelloAck(sessionID: 0xDEADBEEF, streamWidth: 1920, streamHeight: 1200, viewportRevision: 3, hostName: "MacBook")))
+        try roundTrip(.viewport(viewport))
         try roundTrip(.videoFragment(VideoFragment(
             frameID: 42, index: 3, count: 7, isKeyframe: true,
             timestampMicros: 123_456_789_012, payload: Data([1, 2, 3, 4, 5])
@@ -51,11 +53,15 @@ final class MessageTests: XCTestCase {
         XCTAssertThrowsError(try Message.decode(Data([0x50, 0x4D, 99, 1]))) {
             XCTAssertEqual($0 as? WireError, .unsupportedVersion(99))
         }
-        XCTAssertThrowsError(try Message.decode(Data([0x50, 0x4D, 1, 200]))) {
+        XCTAssertThrowsError(try Message.decode(Data([0x50, 0x4D, 1, 1]))) {
+            XCTAssertEqual($0 as? WireError, .unsupportedVersion(1), "v1 clients have no viewport")
+        }
+        XCTAssertThrowsError(try Message.decode(Data([0x50, 0x4D, PocketMacWire.version, 200]))) {
             XCTAssertEqual($0 as? WireError, .unknownMessageType(200))
         }
 
-        var truncated = Message.hello(Hello(maxStreamWidth: 1, maxStreamHeight: 1, deviceName: "abc")).encode()
+        let viewport = Viewport(revision: 0, widthPoints: 1, heightPoints: 1, scale: 2)
+        var truncated = Message.hello(Hello(maxStreamWidth: 1, maxStreamHeight: 1, deviceName: "abc", viewport: viewport)).encode()
         truncated.removeLast()
         XCTAssertThrowsError(try Message.decode(truncated)) { XCTAssertEqual($0 as? WireError, .truncated) }
 
@@ -80,6 +86,16 @@ final class MessageTests: XCTestCase {
         nanMove.write(Float.nan)
         nanMove.write(Float(0))
         XCTAssertThrowsError(try Message.decode(nanMove.data)) { XCTAssertEqual($0 as? WireError, .invalidValue) }
+
+        for bad in [
+            Viewport(revision: 0, widthPoints: 0, heightPoints: 10, scale: 2),
+            Viewport(revision: 0, widthPoints: 10, heightPoints: 10, scale: .nan),
+            Viewport(revision: 0, widthPoints: 10, heightPoints: 10, scale: 0),
+        ] {
+            XCTAssertThrowsError(try Message.decode(Message.viewport(bad).encode())) {
+                XCTAssertEqual($0 as? WireError, .invalidValue)
+            }
+        }
     }
 
     func testFragmentFitsInDatagram() {

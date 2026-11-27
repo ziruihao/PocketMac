@@ -9,15 +9,17 @@ import UIKit
 /// so this also works if a hinge/posture API replaces the trigger later.
 struct StreamScreen: View {
     @ObservedObject var session: ClientSession
+    @Environment(\.displayScale) private var displayScale
 
     var body: some View {
         GeometryReader { geo in
             let isLaptopMode = geo.size.height > geo.size.width
+            let desktopSize = isLaptopMode ? CGSize(width: geo.size.width, height: geo.size.height / 2) : geo.size
             Group {
                 if isLaptopMode {
                     VStack(spacing: 0) {
                         desktop(trackpadOverlay: false)
-                            .frame(height: geo.size.height / 2)
+                            .frame(height: desktopSize.height)
                         LaptopDeck(send: session.send)
                             .frame(height: geo.size.height / 2)
                             .zIndex(1)
@@ -27,6 +29,10 @@ struct StreamScreen: View {
                 }
             }
             .frame(width: geo.size.width, height: geo.size.height)
+            // The Mac sizes its virtual display to exactly this area.
+            .onChange(of: desktopSize, initial: true) { _, size in
+                session.updateViewport(size: size, scale: displayScale)
+            }
         }
         .background(Color.black)
         .ignoresSafeArea(.container, edges: .all)
