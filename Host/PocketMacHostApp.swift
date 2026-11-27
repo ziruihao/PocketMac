@@ -55,6 +55,8 @@ struct HostMenuView: View {
             streamingSection
             debugSection
             Divider()
+            displaySection
+            Divider()
 
             Toggle("Launch at login", isOn: Binding(
                 get: { controller.launchAtLogin },
@@ -202,6 +204,33 @@ struct HostMenuView: View {
             }
             .padding(.top, 4)
         }
+    }
+
+    private var displaySection: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Display").font(.subheadline).foregroundStyle(.secondary)
+            Toggle("Mirror main display", isOn: Binding(
+                get: { controller.mirrorMainDisplay || !controller.virtualDisplaySupported },
+                set: { controller.mirrorMainDisplay = $0 }
+            ))
+                .disabled(!controller.virtualDisplaySupported)
+            Text(displayCaption)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            if let description = controller.status.displayDescription {
+                Text(description).font(.system(.caption, design: .monospaced))
+            }
+        }
+    }
+
+    private var displayCaption: String {
+        if !controller.virtualDisplaySupported {
+            return "Virtual displays aren't available on this version of macOS, so PocketMac mirrors the main display."
+        }
+        return controller.mirrorMainDisplay
+            ? "The phone shows your main display, letterboxed to fit."
+            : "The phone gets its own virtual display sized to its screen. Drag windows onto it, or turn this on to mirror the main display."
     }
 
     private var statsLine: String {

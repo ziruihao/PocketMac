@@ -1,3 +1,4 @@
+import CoreGraphics
 import CoreMedia
 import Foundation
 import Network
@@ -20,11 +21,24 @@ final class HostSession: @unchecked Sendable {
         var bitrate = 0
         var roundTripMillis: Double?
         var framesSent: UInt64 = 0
+        /// What the phone is seeing, e.g. "Virtual display 603×655 pt".
+        var displayDescription: String?
         var lastError: String?
     }
 
+    enum DisplayMode: Equatable {
+        /// A display sized to the phone's desktop area, created per client.
+        case virtualDisplay
+        case mirrorMainDisplay
+    }
+
     struct Configuration {
+        /// Long-edge cap when mirroring the main display.
         var maxStreamDimension = 1920
+        /// Long-edge cap for the virtual display; covers a Pro Max in landscape at native pixels.
+        var maxVirtualDisplayDimension = 2880
+        /// Wait for rotation updates to settle before rebuilding the display.
+        var viewportSettleSeconds = 0.15
         var frameRate = 60
         var minBitrate = 2_000_000
         var maxBitrate = 30_000_000
@@ -41,6 +55,16 @@ final class HostSession: @unchecked Sendable {
     private let capturer = ScreenCapturer()
     private let encoder: HEVCEncoder
     private let injector = InputInjector()
+    /// Touched only on the main thread, from capture operations.
+    private let virtualDisplay = VirtualDisplayController()
+
+    private var displayMode: DisplayMode
+    /// Set when the virtual display fails for the current client, so it mirrors until it reconnects.
+    private var virtualDisplayFailed = false
+    private var viewport: Viewport?
+    private var appliedViewportRevision: UInt16 = 0
+    private var clientLongEdge = 0
+    private var pendingViewportApply: DispatchWorkItem?
 
     private var listener: DatagramListener?
     private var candidates: [ObjectIdentifier: (channel: MessageChannel, createdMicros: UInt64)] = [:]
@@ -55,8 +79,9 @@ final class HostSession: @unchecked Sendable {
     private var timer: DispatchSourceTimer?
     private var status = Status()
 
-    init(configuration: Configuration = Configuration()) {
+    init(configuration: Configuration = Configuration(), displayMode: DisplayMode = .virtualDisplay) {
         self.configuration = configuration
+        self.displayMode = displayMode
         self.encoder = HEVCEncoder(bitrate: configuration.initialBitrate, frameRate: configuration.frameRate)
         self.bitrateController = BitrateController(
             minBitrate: configuration.minBitrate,
@@ -75,6 +100,25 @@ final class HostSession: @unchecked Sendable {
         }
         encoder.onOutput = { [weak self] output in
             self?.queue.async { self?.send(output) }
+        }
+        virtualDisplay.onTerminated = { [weak self] in
+            self?.queue.async {
+                guard let self, self.client != nil else { return }
+                self.virtualDisplayFailed = true
+                self.status.lastError = "macOS removed the virtual display; mirroring the main display instead."
+                self.startCapture()
+                self.publish()
+            }
+        }
+    }
+
+    /// Takes effect immediately for a connected client.
+    func setDisplayMode(_ mode: DisplayMode) {
+        queue.async { [self] in
+            guard mode != displayMode else { return }
+            displayMode = mode
+            virtualDisplayFailed = false
+            if client != nil { startCapture() }
         }
     }
 
@@ -229,11 +273,44 @@ final class HostSession: @unchecked Sendable {
                 encoder.setBitrate(newBitrate)
                 status.bitrate = newBitrate
             }
+        case let .viewport(update):
+            receive(update)
         case .bye:
             disconnectClient(notify: false)
             publish()
         case .hello, .helloAck, .videoFragment, .inputAck, .pong:
             break
+        }
+    }
+
+    private var usesVirtualDisplay: Bool {
+        displayMode == .virtualDisplay && !virtualDisplayFailed && VirtualDisplayController.isSupported
+    }
+
+    private func receive(_ update: Viewport) {
+        guard let current = viewport, update.isNewer(than: current) else {
+            // A retransmit: the ack it is waiting for may have been lost.
+            sendHelloAck()
+            return
+        }
+        viewport = update
+        guard usesVirtualDisplay, !update.sameGeometry(as: current) else {
+            markApplied(update.revision)
+            sendHelloAck()
+            return
+        }
+        pendingViewportApply?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            self?.pendingViewportApply = nil
+            self?.startCapture()
+        }
+        pendingViewportApply = work
+        queue.asyncAfter(deadline: .now() + configuration.viewportSettleSeconds, execute: work)
+    }
+
+    private func markApplied(_ revision: UInt16) {
+        if Int16(bitPattern: revision &- appliedViewportRevision) > 0 {
+            appliedViewportRevision = revision
         }
     }
 
@@ -264,33 +341,86 @@ final class HostSession: @unchecked Sendable {
         status.framesSent = 0
         status.lastError = nil
 
-        let longEdge = min(configuration.maxStreamDimension, Int(max(hello.maxStreamWidth, hello.maxStreamHeight)))
-        startCapture(maxDimension: max(longEdge, 320))
+        clientLongEdge = Int(max(hello.maxStreamWidth, hello.maxStreamHeight))
+        viewport = hello.viewport
+        appliedViewportRevision = hello.viewport.revision
+        virtualDisplayFailed = false
+        startCapture()
         publish()
     }
 
-    private func startCapture(maxDimension: Int) {
+    /// (Re)starts capture for the current client: on a virtual display sized
+    /// to its viewport, or on the main display when mirroring or when the
+    /// virtual display cannot be created.
+    private func startCapture() {
+        guard let viewport else { return }
+        pendingViewportApply?.cancel()
+        pendingViewportApply = nil
         captureGeneration += 1
         let generation = captureGeneration
         let frameRate = configuration.frameRate
+        let revision = viewport.revision
+        let capturer = self.capturer
+        let virtualDisplay = self.virtualDisplay
+        let mirrorEdge = max(min(configuration.maxStreamDimension, clientLongEdge), 320)
+        let virtualSize = usesVirtualDisplay
+            ? VirtualDisplayGeometry.size(for: viewport, maxPixelDimension: configuration.maxVirtualDisplayDimension)
+            : nil
+        // Room for the phone's full screen in either orientation, so rotating resizes in place.
+        let capacity = min(clientLongEdge, configuration.maxVirtualDisplayDimension)
+
         enqueueCaptureOperation { [weak self] in
-            guard let self else { return }
+            await capturer.stop()
+            var started: ScreenCapturer.Started?
+            var description = "Mirroring main display"
+            var fallbackReason: String?
+            if let size = virtualSize {
+                do {
+                    let id = try await MainActor.run {
+                        try virtualDisplay.configure(size, capacity: capacity, refreshRate: frameRate)
+                    }
+                    started = try await capturer.start(
+                        .virtualDisplay(id, size),
+                        maxWidth: size.pixelWidth,
+                        maxHeight: size.pixelHeight,
+                        frameRate: frameRate
+                    )
+                    description = "Virtual display \(size.pointWidth)×\(size.pointHeight) pt"
+                } catch {
+                    fallbackReason = error.localizedDescription
+                }
+            }
             do {
-                let started = try await self.capturer.start(maxWidth: maxDimension, maxHeight: maxDimension, frameRate: frameRate)
-                self.queue.async {
-                    guard generation == self.captureGeneration, self.client != nil else { return }
-                    self.injector.displayID = started.displayID
-                    self.status.streamWidth = started.pixelWidth
-                    self.status.streamHeight = started.pixelHeight
-                    self.encoder.requestKeyframe()
-                    self.sendHelloAck()
-                    self.publish()
+                if started == nil {
+                    await MainActor.run { virtualDisplay.tearDown() }
+                    started = try await capturer.start(.mainDisplay, maxWidth: mirrorEdge, maxHeight: mirrorEdge, frameRate: frameRate)
                 }
             } catch {
-                self.queue.async {
-                    self.status.lastError = "Screen capture failed: \(error.localizedDescription)"
-                    self.publish()
+                self?.queue.async {
+                    self?.status.lastError = "Screen capture failed: \(error.localizedDescription)"
+                    self?.publish()
                 }
+                return
+            }
+            guard let result = started else { return }
+            let shownDescription = description
+            let failure = fallbackReason
+            self?.queue.async {
+                guard let self, generation == self.captureGeneration, self.client != nil else { return }
+                if let failure {
+                    self.virtualDisplayFailed = true
+                    self.status.lastError = "Virtual display failed (\(failure)); mirroring the main display."
+                }
+                let movedDisplay = self.injector.displayID != result.displayID
+                self.injector.displayID = result.displayID
+                if movedDisplay { self.injector.centerCursor() }
+                self.status.streamWidth = result.pixelWidth
+                self.status.streamHeight = result.pixelHeight
+                self.status.displayDescription = shownDescription
+                self.markApplied(revision)
+                self.encoder.requestKeyframe()
+                self.sendHelloAck()
+                self.publish()
             }
         }
     }
@@ -311,6 +441,7 @@ final class HostSession: @unchecked Sendable {
             sessionID: sessionID,
             streamWidth: UInt16(clamping: status.streamWidth),
             streamHeight: UInt16(clamping: status.streamHeight),
+            viewportRevision: appliedViewportRevision,
             hostName: ProcessInfo.processInfo.hostName
         )))
     }
@@ -320,10 +451,18 @@ final class HostSession: @unchecked Sendable {
         if notify { client.close(sending: .bye) } else { client.cancel() }
         self.client = nil
         captureGeneration += 1
+        pendingViewportApply?.cancel()
+        pendingViewportApply = nil
+        viewport = nil
         injector.reset()
+        injector.displayID = CGMainDisplayID()
         receiver.reset()
         let capturer = self.capturer
-        enqueueCaptureOperation { await capturer.stop() }
+        let virtualDisplay = self.virtualDisplay
+        enqueueCaptureOperation {
+            await capturer.stop()
+            await MainActor.run { virtualDisplay.tearDown() }
+        }
         encoder.invalidate()
         status.clientName = nil
         status.clientAddress = nil
@@ -331,6 +470,7 @@ final class HostSession: @unchecked Sendable {
         status.streamWidth = 0
         status.streamHeight = 0
         status.roundTripMillis = nil
+        status.displayDescription = nil
     }
 
     // MARK: - Video

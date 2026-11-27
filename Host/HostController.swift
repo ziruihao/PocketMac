@@ -27,15 +27,30 @@ final class HostController: ObservableObject {
     @Published var portText: String {
         didSet { UserDefaults.standard.set(portText, forKey: "port") }
     }
+    /// Stream the main display instead of a virtual display sized to the phone.
+    @Published var mirrorMainDisplay: Bool {
+        didSet {
+            UserDefaults.standard.set(mirrorMainDisplay, forKey: "mirrorMainDisplay")
+            session.setDisplayMode(displayMode)
+        }
+    }
+    let virtualDisplaySupported = VirtualDisplayController.isSupported
 
-    private let session = HostSession()
+    private let session: HostSession
     private var cloud: CloudServices?
     private var responder: RemoteSessionResponder?
     private var permissionTimer: Timer?
 
+    private var displayMode: HostSession.DisplayMode {
+        mirrorMainDisplay ? .mirrorMainDisplay : .virtualDisplay
+    }
+
     init() {
         portText = UserDefaults.standard.string(forKey: "port") ?? String(PocketMacWire.defaultPort)
         allowUnencryptedLAN = UserDefaults.standard.bool(forKey: "allowUnencryptedLAN")
+        let mirror = UserDefaults.standard.bool(forKey: "mirrorMainDisplay")
+        mirrorMainDisplay = mirror
+        session = HostSession(displayMode: mirror ? .mirrorMainDisplay : .virtualDisplay)
         session.onStatus = { [weak self] status in
             DispatchQueue.main.async { self?.status = status }
         }

@@ -4,7 +4,7 @@ Stream your Mac desktop to a foldable iPhone held half-folded like a mini laptop
 
 The phone finds your Mac through iCloud and connects from anywhere: same Wi-Fi, cellular, or another network. Devices signed in to the same Apple ID pair automatically. Connections use ICE (STUN hole punching) and fall back to a Cloudflare TURN relay, and the stream and input are end-to-end encrypted with per-device keys (Noise KK). A plaintext manual-IP mode remains as a debug option.
 
-The virtual display and other items in [Not built yet](#not-built-yet) are still to come.
+By default the Mac gives the phone its own virtual display sized to the phone's desktop area (with a menu toggle to mirror the main display instead).
 
 ## Repository layout
 
@@ -19,7 +19,7 @@ Packages/PocketMacKit/             Shared Swift package
   Sources/PocketMacCloud/          CloudKit device registry and signaling, Keychain identity, TURN credential client
   Sources/PocketMacTransport/      Network.framework UDP channel + listener (debug LAN mode only)
   Tests/                           XCTest suites (run on Linux and macOS)
-Host/                              macOS menu-bar app (ScreenCaptureKit -> VideoToolbox HEVC; CGEvent input injection)
+Host/                              macOS menu-bar app (ScreenCaptureKit -> VideoToolbox HEVC; CGVirtualDisplay; CGEvent input injection)
 Client/                            iOS app (HEVC decode/render; laptop mode in portrait, full-screen trackpad in landscape)
 worker/                            Cloudflare Worker that mints short-lived TURN credentials
 .github/workflows/ci.yml           Linux package tests (incl. a real TURN relay via coturn), Worker tests, macOS app builds
@@ -118,6 +118,7 @@ You can run the Worker's tests with `cd worker && npm test`.
    - **Screen Recording**: click *Grant…*, enable PocketMac in System Settings > Privacy & Security > Screen & System Audio Recording, then **quit and relaunch** the app (macOS only applies this grant at launch).
    - **Accessibility**: click *Grant…* and enable PocketMac in System Settings > Privacy & Security > Accessibility. Without it macOS silently drops injected mouse and keyboard events.
 3. The **iCloud** section should show "Ready" and this Mac's key code (for example `3F2A-91C0-7B4E`). If it says the entitlement is missing or iCloud is unavailable, recheck setup step 2 and that the Mac is signed in to iCloud.
+4. While a phone is connected, the Mac has an extra display named **PocketMac** sized to the phone. It starts as an empty desktop: drag windows onto it (it appears in System Settings > Displays like any monitor), or turn on **Mirror main display** in the menu to stream your main screen instead. The switch takes effect immediately.
 
 Debug builds are re-signed on each build, and macOS can treat each build as a new app. If permissions seem granted but stop working after a rebuild, remove PocketMac from both lists in System Settings and grant again. Running from a stable location (Product > Archive, or copying the built `.app` to `/Applications`) avoids this.
 
@@ -199,12 +200,14 @@ CGEvent injection <- OrderedReliableReceiver <- channel
 
 The wire protocol (`PocketMacProtocol`) uses big-endian binary messages, each starting with a 4-byte header: the magic `PM`, a version byte and a type byte. It runs unchanged over the encrypted channel or the debug plaintext UDP channel.
 
-- **Handshake**: the client sends `hello` (its screen size and device name) every 500 ms until the host replies with `helloAck`, which carries the stream size. A new connection takes over the session.
+- **Handshake**: the client sends `hello` (its screen size, device name and viewport) every 500 ms until the host replies with `helloAck`, which carries the stream size and the viewport revision it applied. A new connection takes over the session. The wire version is 2; version 1 builds cannot talk to it.
+- **Viewport**: the area of the phone that shows the desktop, in points plus the screen scale: the top half in laptop mode, the whole screen in landscape. When it changes (rotation), the client sends a `viewport` message with a new revision and resends it every 300 ms until a `helloAck` echoes that revision.
 - **Video**: each encoded frame is a 4-byte length-prefixed HEVC access unit. Keyframes carry VPS, SPS and PPS in front of the slices, so the client can rebuild its decoder from any keyframe. Frames are split into fragments of at most 1,160 bytes. Frame IDs are contiguous, so any gap means loss. After a loss the client drops delta frames and sends `keyframeRequest` (throttled to one every 200 ms). The host then re-encodes the last captured frame as a keyframe. That re-encode matters because ScreenCaptureKit sends no new frames while the screen is static. Incomplete frames time out after 150 ms for the same reason.
 - **Input**: pointer moves and scrolls are sent once (fire-and-forget). Clicks, keys and text go through a small reliable, ordered channel: sequence numbers, a cumulative `inputAck` from the host, and retransmission every 40 ms. The host holds back anything that arrives after a gap, so a key-up can never overtake its key-down and leave a key stuck.
 - **Adaptive bitrate**: the client sends a `report` every second (frames received, frames dropped, RTT). The host adjusts with AIMD: it multiplies the bitrate by 0.75 when loss is above 2%, and by 1.1 after 3 clean reports, within a 2–30 Mbps range. The stream starts at 12 Mbps.
 - **Liveness**: the client pings every second. Either side drops the session after 5 seconds of silence.
-- **Stream size**: the host captures the main display at native pixel resolution, scaled down so the long edge fits within both 1920 px and the phone's long edge.
+- **Virtual display** (default): on connect the host creates a display with the private `CGVirtualDisplay` API (`Host/PMVirtualDisplay.m`). Its size is the viewport at the phone's native pixels, capped at 2880 px on the long edge, as a HiDPI (2x) mode. For example, an iPhone 16 Pro in laptop mode gets 1206×1310 px, which is 603×655 pt. ScreenCaptureKit captures that display, the pointer is confined to it, and it is removed when the client disconnects. Rotating resizes the display in place after a 150 ms settle delay. If the private classes are missing or macOS refuses the display, the host mirrors the main display for that session and shows why in the menu.
+- **Mirror main display** (menu toggle): the host captures the main display at native pixel resolution, scaled down so the long edge fits within both 1920 px and the phone's long edge. The phone letterboxes it.
 
 ## What has and hasn't been verified
 
@@ -243,7 +246,6 @@ Things most likely to need attention on first run:
 
 These are tracked in the PRD:
 
-- A virtual display sized to the phone's top half (the host currently mirrors the main display)
 - A hinge or fold posture API (laptop mode turns on whenever the window is taller than it is wide)
 - Momentum scrolling, pinch-zoom, three-finger gestures, key repeat, the system (non-Mac) keyboard and non-US layouts
 - Notarization and a Developer ID release pipeline

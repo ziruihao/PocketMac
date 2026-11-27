@@ -86,6 +86,41 @@ final class TuningTests: XCTestCase {
         XCTAssertEqual(noUpscale.width, 1280)
         XCTAssertEqual(noUpscale.height, 800)
     }
+
+    func testVirtualDisplayMatchesLaptopModeTopHalfAtNativePixels() {
+        // iPhone 16 Pro portrait (402×874 pt @3x): the desktop is the top half.
+        let top = Viewport(revision: 1, widthPoints: 402, heightPoints: 437, scale: 3)
+        let size = VirtualDisplayGeometry.size(for: top, maxPixelDimension: 2880)
+        XCTAssertEqual(size, VirtualDisplayGeometry.Size(pixelWidth: 1206, pixelHeight: 1310))
+        XCTAssertEqual(size.pointWidth, 603)
+        XCTAssertEqual(size.pointHeight, 655)
+
+        let landscape = Viewport(revision: 2, widthPoints: 874, heightPoints: 402, scale: 3)
+        let full = VirtualDisplayGeometry.size(for: landscape, maxPixelDimension: 2880)
+        XCTAssertEqual(full, VirtualDisplayGeometry.Size(pixelWidth: 2622, pixelHeight: 1206))
+    }
+
+    func testVirtualDisplayCapsAndFloorsSize() {
+        let huge = Viewport(revision: 0, widthPoints: 2000, heightPoints: 1000, scale: 3)
+        let capped = VirtualDisplayGeometry.size(for: huge, maxPixelDimension: 2880)
+        XCTAssertEqual(capped.pixelWidth, 2880)
+        XCTAssertEqual(capped.pixelHeight, 1440)
+
+        let tiny = Viewport(revision: 0, widthPoints: 100, heightPoints: 50, scale: 1)
+        let floored = VirtualDisplayGeometry.size(for: tiny, maxPixelDimension: 2880)
+        XCTAssertEqual(floored.pointWidth, VirtualDisplayGeometry.minPointDimension)
+        XCTAssertEqual(floored.pointHeight, VirtualDisplayGeometry.minPointDimension)
+    }
+
+    func testViewportRevisionWraps() {
+        let old = Viewport(revision: .max, widthPoints: 1, heightPoints: 1, scale: 1)
+        var new = old
+        new.revision = 0
+        XCTAssertTrue(new.isNewer(than: old))
+        XCTAssertFalse(old.isNewer(than: new))
+        XCTAssertFalse(old.isNewer(than: old))
+        XCTAssertTrue(new.sameGeometry(as: old))
+    }
 }
 
 final class KeyboardLayoutTests: XCTestCase {
