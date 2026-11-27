@@ -1,0 +1,13 @@
+{
+  "name": "pocketmac-turn-worker",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "dev": "npx wrangler@4 dev",
+    "deploy": "npx wrangler@4 deploy"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

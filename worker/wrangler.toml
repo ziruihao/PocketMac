@@ -1,0 +1,16 @@
+name = "pocketmac-turn"
+main = "src/index.js"
+compatibility_date = "2025-11-01"
+
+[vars]
+# Lifetime of minted TURN credentials, in seconds (max 172800).
+CREDENTIAL_TTL = "43200"
+
+# Per-device limit on credential requests (the apps fetch at most once per connection).
+[[ratelimits]]
+name = "RATE_LIMITER"
+namespace_id = "7301"
+
+  [ratelimits.simple]
+  limit = 20
+  period = 60
