@@ -120,9 +120,14 @@ public enum Message: Equatable {
     /// Client → host whenever the desktop area changes size, e.g. on rotation.
     /// Resent until a `helloAck` echoes its revision.
     case viewport(Viewport)
+    /// Host → client. `focused` is true when the Accessibility focused element is a
+    /// text input. `generation` increments when that element changes, including
+    /// from one text field to another, so a resent copy does not look new.
+    case textInputFocus(focused: Bool, generation: UInt32)
 
     private enum TypeCode: UInt8 {
         case hello = 1, helloAck, videoFragment, keyframeRequest, input, inputAck, ping, pong, report, bye, viewport
+        case textInputFocus
     }
 
     public func encode() -> Data {
@@ -183,6 +188,10 @@ public enum Message: Equatable {
         case let .viewport(v):
             w.write(TypeCode.viewport.rawValue)
             v.encode(into: &w)
+        case let .textInputFocus(focused, generation):
+            w.write(TypeCode.textInputFocus.rawValue)
+            w.write(focused)
+            w.write(generation)
         }
         return w.data
     }
@@ -247,6 +256,8 @@ public enum Message: Equatable {
             return .bye
         case .viewport:
             return .viewport(try Viewport.decode(from: &r))
+        case .textInputFocus:
+            return .textInputFocus(focused: try r.readBool(), generation: try r.readUInt32())
         }
     }
 }

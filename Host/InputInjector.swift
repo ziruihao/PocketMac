@@ -10,8 +10,17 @@ final class InputInjector {
     private let source = CGEventSource(stateID: .hidSystemState)
     private var buttonsDown: Set<MouseButton> = []
     private var modifiers: ModifierFlags = []
+    private var magnifyOpen = false
+    private var swipeOpen = false
+    private var lastGestureMicros: UInt64 = 0
+    private var dockOrigin = 0.0
+    private var dockLastDelta = 0.0
+    /// 1 = horizontal (spaces), 2 = vertical (Mission Control / App Exposé).
+    private var dockAxis = 0
 
     func reset() {
+        closeMagnify()
+        closeSwipe()
         for button in buttonsDown {
             postButton(button, isDown: false, clickCount: 1)
         }
@@ -21,6 +30,15 @@ final class InputInjector {
             postKey(code: code, isDown: false, modifiers: [])
         }
         modifiers = []
+    }
+
+    /// Ends a pinch or swipe the client stopped updating, so a lost final
+    /// packet cannot leave Mission Control or a magnify stuck open.
+    func closeStaleGestures(nowMicros: UInt64) {
+        guard magnifyOpen || swipeOpen else { return }
+        guard nowMicros &- lastGestureMicros > 400_000 else { return }
+        closeMagnify()
+        closeSwipe()
     }
 
     func handle(_ event: InputEvent) {
@@ -39,6 +57,10 @@ final class InputInjector {
             postButton(button, isDown: isDown, clickCount: clickCount)
         case let .scroll(dx, dy, phase):
             postScroll(dx: dx, dy: dy, phase: phase)
+        case let .magnify(magnification, phase):
+            postMagnify(magnification, phase: phase)
+        case let .swipe(dx, dy, phase):
+            postSwipe(dx: dx, dy: dy, phase: phase)
         case let .key(code, isDown, eventModifiers):
             modifiers = eventModifiers
             postKey(code: code, isDown: isDown, modifiers: eventModifiers)
@@ -124,6 +146,158 @@ final class InputInjector {
         event.setIntegerValueField(.scrollWheelEventScrollPhase, value: phaseValue)
         event.flags = cgFlags(modifiers)
         event.post(tap: .cghidEventTap)
+    }
+
+    // MARK: - Trackpad gestures
+    //
+    // Pinch and three-finger swipe are not public CGEvent constructors. The
+    // field numbers are the ones WindowServer already reads for a real
+    // trackpad (the same layout Mac Mouse Fix posts, which holds on macOS 26).
+    // Scroll, click and drag above are the public events a trackpad produces
+    // for those gestures.
+
+    private func postMagnify(_ magnification: Float, phase: ScrollPhase) {
+        var phase = phase
+        if phase == .ended, !magnifyOpen { return }
+        if phase == .began, magnifyOpen {
+            postMagnifyEvent(0, hidPhase: 4)
+        }
+        if phase == .changed, !magnifyOpen {
+            postMagnifyEvent(0, hidPhase: 1)
+            magnifyOpen = true
+        }
+        if phase == .none { phase = .ended }
+        postMagnifyEvent(magnification, hidPhase: hidPhase(phase))
+        magnifyOpen = phase == .began || phase == .changed
+        lastGestureMicros = MonotonicClock.nowMicros()
+    }
+
+    private func postMagnifyEvent(_ magnification: Float, hidPhase: Int64) {
+        guard let event = CGEvent(source: source) else { return }
+        event.type = CGEventType(rawValue: 29)! // NSEventTypeGesture
+        event.setIntegerValueField(gestureField(110), value: 8) // kIOHIDEventTypeZoom
+        event.setIntegerValueField(gestureField(132), value: hidPhase)
+        event.setDoubleValueField(gestureField(113), value: Double(magnification))
+        event.location = cursorLocation()
+        event.post(tap: .cghidEventTap)
+    }
+
+    private func postSwipe(dx: Float, dy: Float, phase: ScrollPhase) {
+        var phase = phase
+        if phase == .ended, !swipeOpen { return }
+        if phase == .began, swipeOpen { finishSwipe() }
+        if phase == .changed, !swipeOpen { phase = .began }
+        if phase == .none { phase = .ended }
+
+        // Contact y grows downward. Dock-swipe progress treats up as positive.
+        let macDX = Double(dx)
+        let macDY = -Double(dy)
+        if phase == .began {
+            dockOrigin = 0
+            dockLastDelta = 0
+            dockAxis = 0
+        }
+        if dockAxis == 0, abs(macDX) >= 1 || abs(macDY) >= 1 {
+            dockAxis = abs(macDX) >= abs(macDY) ? 1 : 2
+        }
+        let axis = dockAxis == 0 ? 1 : dockAxis
+        let delta = (axis == 1 ? macDX : macDY) / 350
+        if phase == .changed, delta == 0 {
+            lastGestureMicros = MonotonicClock.nowMicros()
+            return
+        }
+        if phase == .began || phase == .changed {
+            dockOrigin += delta
+            dockLastDelta = delta
+        }
+        var hid = hidPhase(phase)
+        var exitSpeed = 0.0
+        if phase == .ended {
+            exitSpeed = dockLastDelta * 100
+            if dockLastDelta != 0, (dockLastDelta > 0) != (dockOrigin > 0) {
+                hid = 8 // cancelled: the finger reversed
+            }
+        }
+        postDockSwipe(origin: dockOrigin, axis: axis, hidPhase: hid, exitSpeed: exitSpeed)
+        swipeOpen = phase == .began || phase == .changed
+        lastGestureMicros = MonotonicClock.nowMicros()
+    }
+
+    /// Posts the dock-swipe pair a trackpad's three-finger swipe produces.
+    private func postDockSwipe(origin: Double, axis: Int, hidPhase: Int64, exitSpeed: Double) {
+        let marker = CGEvent(source: source)
+        marker?.type = CGEventType(rawValue: 29)!
+        marker?.setDoubleValueField(gestureField(55), value: 29)
+        marker?.setDoubleValueField(gestureField(41), value: 33231)
+
+        guard let event = CGEvent(source: source) else { return }
+        event.type = CGEventType(rawValue: 30)!
+        event.setDoubleValueField(gestureField(55), value: 30)
+        event.setDoubleValueField(gestureField(110), value: 23) // kIOHIDEventTypeDockSwipe
+        event.setDoubleValueField(gestureField(132), value: Double(hidPhase))
+        event.setDoubleValueField(gestureField(134), value: Double(hidPhase))
+        event.setDoubleValueField(gestureField(124), value: origin)
+        let bits = Float32(origin).bitPattern
+        event.setIntegerValueField(gestureField(135), value: Int64(UInt64(bits)))
+        event.setDoubleValueField(gestureField(41), value: 33231)
+        // Float32 bit patterns 1, 2 and 3, widened to Double. Horizontal, vertical, pinch.
+        let hint: Double
+        switch axis {
+        case 2: hint = 2.802596928649634e-45
+        case 3: hint = 4.203895392974451e-45
+        default: hint = 1.401298464324817e-45
+        }
+        event.setDoubleValueField(gestureField(119), value: hint)
+        event.setDoubleValueField(gestureField(139), value: hint)
+        event.setDoubleValueField(gestureField(123), value: Double(axis))
+        event.setDoubleValueField(gestureField(165), value: Double(axis))
+        event.setIntegerValueField(gestureField(136), value: naturalScrolling ? 1 : 0)
+        if hidPhase == 4 || hidPhase == 8 {
+            event.setDoubleValueField(gestureField(129), value: exitSpeed)
+            event.setDoubleValueField(gestureField(130), value: exitSpeed)
+        }
+        event.location = cursorLocation()
+        event.post(tap: .cgSessionEventTap)
+        marker?.post(tap: .cgSessionEventTap)
+    }
+
+    private var naturalScrolling: Bool {
+        // Missing key means the system default, which is natural scrolling on.
+        guard let value = UserDefaults.standard.object(forKey: "com.apple.swipescrolldirection") as? Bool else {
+            return true
+        }
+        return value
+    }
+
+    /// IOHID gesture phases: began 1, changed 2, ended 4. Scroll uses a different map.
+    private func hidPhase(_ phase: ScrollPhase) -> Int64 {
+        switch phase {
+        case .none, .ended: return 4
+        case .began: return 1
+        case .changed: return 2
+        }
+    }
+
+    private func gestureField(_ raw: UInt32) -> CGEventField {
+        CGEventField(rawValue: raw)!
+    }
+
+    private func closeMagnify() {
+        guard magnifyOpen else { return }
+        postMagnifyEvent(0, hidPhase: 4)
+        magnifyOpen = false
+    }
+
+    private func closeSwipe() {
+        guard swipeOpen else { return }
+        finishSwipe()
+    }
+
+    private func finishSwipe() {
+        var hid: Int64 = 4
+        if dockLastDelta != 0, (dockLastDelta > 0) != (dockOrigin > 0) { hid = 8 }
+        postDockSwipe(origin: dockOrigin, axis: dockAxis == 0 ? 1 : dockAxis, hidPhase: hid, exitSpeed: dockLastDelta * 100)
+        swipeOpen = false
     }
 
     // MARK: - Keyboard

@@ -3,8 +3,9 @@ import PocketMacProtocol
 import SwiftUI
 import UIKit
 
-/// Portrait = laptop mode (desktop on top, keyboard + trackpad below).
-/// Landscape = plain desktop view where the whole screen is a trackpad.
+/// Portrait = laptop mode (desktop on top, a full trackpad below). The trackpad
+/// becomes the keyboard while a text field is focused on the Mac.
+/// Landscape = plain desktop view where the whole screen is a trackpad, not laptop mode.
 /// Orientation is inferred from the available size rather than a posture API,
 /// so this also works if a hinge/posture API replaces the trigger later.
 struct StreamScreen: View {
@@ -20,7 +21,7 @@ struct StreamScreen: View {
                     VStack(spacing: 0) {
                         desktop(trackpadOverlay: false)
                             .frame(height: desktopSize.height)
-                        LaptopDeck(send: session.send)
+                        LaptopDeck(session: session)
                             .frame(height: geo.size.height / 2)
                             .zIndex(1)
                     }
@@ -55,29 +56,47 @@ struct StreamScreen: View {
     }
 }
 
-/// Bottom half in laptop mode: keyboard above a trackpad, like a MacBook deck.
+/// Bottom half in laptop mode. A trackpad fills it until the Mac focuses a text
+/// field, then the keyboard replaces it. Trackpad on the keyboard shows the
+/// surface again so the pointer can move focus; the next focus change decides.
 private struct LaptopDeck: View {
-    let send: (InputEvent) -> Void
+    @ObservedObject var session: ClientSession
+    @State private var trackpadOverride = false
+
+    private var showKeyboard: Bool { session.textInputFocused && !trackpadOverride }
 
     var body: some View {
-        GeometryReader { geo in
-            VStack(spacing: 8) {
-                KeyboardView(send: send)
-                    .padding(.horizontal, 4)
-                    .frame(height: geo.size.height * 0.62)
-                    .zIndex(1) // key popups draw above the desktop and trackpad
-                TrackpadView(onEvent: send)
-                    .background(
-                        RoundedRectangle(cornerRadius: 12)
-                            .fill(Color(white: 0.16))
-                    )
-                    .clipShape(RoundedRectangle(cornerRadius: 12))
-                    .padding(.horizontal, geo.size.width * 0.18)
-                    .padding(.bottom, 8)
+        Group {
+            if showKeyboard {
+                VStack(spacing: 0) {
+                    HStack {
+                        Text("Typing")
+                            .foregroundStyle(.white.opacity(0.55))
+                        Spacer()
+                        Button("Trackpad") { trackpadOverride = true }
+                            .buttonStyle(.plain)
+                            .foregroundStyle(.white.opacity(0.9))
+                    }
+                    .font(.system(size: 13, weight: .semibold))
+                    .padding(.horizontal, 12)
+                    .padding(.top, 8)
+                    .padding(.bottom, 4)
+                    KeyboardView(send: session.send)
+                        .padding(.horizontal, 4)
+                        .padding(.bottom, 6)
+                }
+            } else {
+                TrackpadView(onEvent: session.send)
             }
-            .padding(.top, 8)
         }
-        .background(Color(white: 0.08))
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color(white: showKeyboard ? 0.08 : 0.13))
+        .onChange(of: session.textInputFocused) { _, focused in
+            if !focused { trackpadOverride = false }
+        }
+        .onChange(of: session.textFocusGeneration) { _, _ in
+            trackpadOverride = false
+        }
     }
 }
 

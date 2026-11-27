@@ -23,6 +23,8 @@ final class MessageTests: XCTestCase {
         try roundTrip(.pong(timestampMicros: 1))
         try roundTrip(.report(ClientReport(framesReceived: 60, framesDropped: 2, roundTripMicros: 12_000)))
         try roundTrip(.bye)
+        try roundTrip(.textInputFocus(focused: true, generation: 4))
+        try roundTrip(.textInputFocus(focused: false, generation: 0))
     }
 
     func testAllInputEventsRoundTrip() throws {
@@ -31,6 +33,8 @@ final class MessageTests: XCTestCase {
             .mouseMoveAbsolute(x: 0.5, y: 1),
             .mouseButton(.right, isDown: true, clickCount: 2),
             .scroll(dx: 0, dy: -40, phase: .changed),
+            .magnify(magnification: 0.25, phase: .began),
+            .swipe(dx: -12, dy: 0, phase: .ended),
             .key(code: MacKeyCode.c, isDown: false, modifiers: [.command, .shift]),
             .text("héllo 👋"),
         ]
@@ -109,6 +113,8 @@ final class MessageTests: XCTestCase {
     func testReliabilityClassification() {
         XCTAssertFalse(InputEvent.mouseMove(dx: 1, dy: 1).requiresReliableDelivery)
         XCTAssertFalse(InputEvent.scroll(dx: 0, dy: 1, phase: .changed).requiresReliableDelivery)
+        XCTAssertFalse(InputEvent.magnify(magnification: 0.1, phase: .changed).requiresReliableDelivery)
+        XCTAssertFalse(InputEvent.swipe(dx: 1, dy: 0, phase: .began).requiresReliableDelivery)
         XCTAssertTrue(InputEvent.mouseButton(.left, isDown: true, clickCount: 1).requiresReliableDelivery)
         XCTAssertTrue(InputEvent.key(code: 0, isDown: true, modifiers: []).requiresReliableDelivery)
         XCTAssertTrue(InputEvent.text("a").requiresReliableDelivery)

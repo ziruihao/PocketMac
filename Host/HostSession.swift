@@ -55,6 +55,10 @@ final class HostSession: @unchecked Sendable {
     private let capturer = ScreenCapturer()
     private let encoder: HEVCEncoder
     private let injector = InputInjector()
+    private let focusMonitor = TextInputFocusMonitor()
+    private var textInputFocused = false
+    private var textFocusGeneration: UInt32 = 0
+    private var lastFocusSentMicros: UInt64 = 0
     /// Touched only on the main thread, from capture operations.
     private let virtualDisplay = VirtualDisplayController()
 
@@ -109,6 +113,14 @@ final class HostSession: @unchecked Sendable {
                 self.startCapture()
                 self.publish()
             }
+        }
+        focusMonitor.onChange = { [weak self] focused, generation in
+            self?.queue.async { self?.setTextInputFocus(focused, generation: generation) }
+        }
+        if Thread.isMainThread {
+            focusMonitor.start()
+        } else {
+            DispatchQueue.main.async { [weak self] in self?.focusMonitor.start() }
         }
     }
 
@@ -176,6 +188,7 @@ final class HostSession: @unchecked Sendable {
     }
 
     func stop() {
+        DispatchQueue.main.async { [self] in focusMonitor.stop() }
         queue.async { [self] in
             disconnectClient(notify: true)
             for (_, entry) in candidates { entry.channel.cancel() }
@@ -209,6 +222,10 @@ final class HostSession: @unchecked Sendable {
 
     private func tick() {
         let now = MonotonicClock.nowMicros()
+        injector.closeStaleGestures(nowMicros: now)
+        if client != nil, now &- lastFocusSentMicros > 1_000_000 {
+            sendTextInputFocus()
+        }
         if client != nil, now &- lastHeardMicros > configuration.clientTimeoutMicros {
             status.lastError = "Client timed out"
             disconnectClient(notify: false)
@@ -278,7 +295,7 @@ final class HostSession: @unchecked Sendable {
         case .bye:
             disconnectClient(notify: false)
             publish()
-        case .hello, .helloAck, .videoFragment, .inputAck, .pong:
+        case .hello, .helloAck, .videoFragment, .inputAck, .pong, .textInputFocus:
             break
         }
     }
@@ -319,6 +336,7 @@ final class HostSession: @unchecked Sendable {
         guard channel !== client else {
             // The client retransmits hello until it sees an ack.
             sendHelloAck()
+            sendTextInputFocus()
             encoder.reencodeLastFrameAsKeyframe()
             return
         }
@@ -346,7 +364,20 @@ final class HostSession: @unchecked Sendable {
         appliedViewportRevision = hello.viewport.revision
         virtualDisplayFailed = false
         startCapture()
+        sendTextInputFocus()
         publish()
+    }
+
+    private func setTextInputFocus(_ focused: Bool, generation: UInt32) {
+        textInputFocused = focused
+        textFocusGeneration = generation
+        sendTextInputFocus()
+    }
+
+    private func sendTextInputFocus() {
+        guard let client else { return }
+        client.send(.textInputFocus(focused: textInputFocused, generation: textFocusGeneration))
+        lastFocusSentMicros = MonotonicClock.nowMicros()
     }
 
     /// (Re)starts capture for the current client: on a virtual display sized

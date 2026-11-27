@@ -131,9 +131,9 @@ Debug builds are re-signed on each build, and macOS can treat each build as a ne
 
 Usage:
 
-- **Portrait (laptop mode)**: the top half is the desktop and the bottom half is the keyboard plus trackpad.
-- **Landscape**: the full-screen desktop, and the whole screen acts as a trackpad.
-- **Trackpad**: one finger moves the pointer, tap to click, tap twice quickly to double-click, two-finger tap to right-click, two-finger drag to scroll, and press-and-hold then drag to click-drag.
+- **Portrait (laptop mode)**: the top half is the desktop and the bottom half is one full trackpad. When a text field is focused on the Mac, that half becomes the keyboard; it returns to the trackpad when focus leaves. **Trackpad** on the keyboard shows the trackpad while the field stays focused, so the pointer can move focus.
+- **Landscape**: the full-screen desktop, and the whole screen acts as a trackpad. Landscape is not laptop mode, so the keyboard does not replace it.
+- **Trackpad**: the same gestures a Mac trackpad produces, posted to the Mac as its own events. One finger moves the pointer, tap to click, tap twice quickly to double-click, press-and-hold then drag to click-drag, two-finger tap to right-click, two-finger drag to scroll (apps track a page swipe from that horizontal scroll), pinch to zoom, and a three-finger swipe for spaces and Mission Control.
 - **Keyboard**: each key registers on first contact, and several fingers can be down at once. Character keys show an iOS-style popup preview; other keys highlight and shrink slightly. Every press gives a light haptic. Modifier keys latch. Tap ⌘ then C to send ⌘C; the modifier releases after the next key. Tap a latched modifier again to cancel it. Caps lock toggles. The key codes assume a US (ANSI) keyboard layout on the Mac.
 - **Stats and Disconnect**: the ⋯ button in the corner of the desktop shows fps, bitrate, RTT, lost frames and the connection path, and has a Disconnect button.
 
@@ -203,7 +203,7 @@ The wire protocol (`PocketMacProtocol`) uses big-endian binary messages, each st
 - **Handshake**: the client sends `hello` (its screen size, device name and viewport) every 500 ms until the host replies with `helloAck`, which carries the stream size and the viewport revision it applied. A new connection takes over the session. The wire version is 2; version 1 builds cannot talk to it.
 - **Viewport**: the area of the phone that shows the desktop, in points plus the screen scale: the top half in laptop mode, the whole screen in landscape. When it changes (rotation), the client sends a `viewport` message with a new revision and resends it every 300 ms until a `helloAck` echoes that revision.
 - **Video**: each encoded frame is a 4-byte length-prefixed HEVC access unit. Keyframes carry VPS, SPS and PPS in front of the slices, so the client can rebuild its decoder from any keyframe. Frames are split into fragments of at most 1,160 bytes. Frame IDs are contiguous, so any gap means loss. After a loss the client drops delta frames and sends `keyframeRequest` (throttled to one every 200 ms). The host then re-encodes the last captured frame as a keyframe. That re-encode matters because ScreenCaptureKit sends no new frames while the screen is static. Incomplete frames time out after 150 ms for the same reason.
-- **Input**: pointer moves and scrolls are sent once (fire-and-forget). Clicks, keys and text go through a small reliable, ordered channel: sequence numbers, a cumulative `inputAck` from the host, and retransmission every 40 ms. The host holds back anything that arrives after a gap, so a key-up can never overtake its key-down and leave a key stuck.
+- **Input**: pointer moves, scrolls, pinches and swipes are sent once (fire-and-forget). Clicks, keys and text go through a small reliable, ordered channel: sequence numbers, a cumulative `inputAck` from the host, and retransmission every 40 ms. The host holds back anything that arrives after a gap, so a key-up can never overtake its key-down and leave a key stuck. The host watches the Accessibility focused element and sends `textInputFocus` (a bool plus a generation that changes with the element) when it is a text field, and again about once a second so a lost datagram recovers.
 - **Adaptive bitrate**: the client sends a `report` every second (frames received, frames dropped, RTT). The host adjusts with AIMD: it multiplies the bitrate by 0.75 when loss is above 2%, and by 1.1 after 3 clean reports, within a 2–30 Mbps range. The stream starts at 12 Mbps.
 - **Liveness**: the client pings every second. Either side drops the session after 5 seconds of silence.
 - **Virtual display** (default): on connect the host creates a display with the private `CGVirtualDisplay` API (`Host/PMVirtualDisplay.m`). Its size is the viewport at the phone's native pixels, capped at 2880 px on the long edge, as a HiDPI (2x) mode. For example, an iPhone 16 Pro in laptop mode gets 1206×1310 px, which is 603×655 pt. ScreenCaptureKit captures that display, the pointer is confined to it, and it is removed when the client disconnects. Rotating resizes the display in place after a 150 ms settle delay. If the private classes are missing or macOS refuses the display, the host mirrors the main display for that session and shows why in the menu.
@@ -230,7 +230,7 @@ Things most likely to need attention on first run:
 - **Push delivery**: if offers take up to 10 seconds to reach the Mac, silent pushes aren't arriving and the poll is picking them up. Check that push is enabled on the host App ID.
 - **Keyframe bursts**: a large keyframe is sent as a burst of about 100+ UDP packets with no pacing. On weak Wi-Fi, or through a relay, this can cause loss and then a loop of keyframe requests. If the socket reports `ENOBUFS`, or the stream keeps re-keyframing, lower `maxStreamDimension` or `initialBitrate` in `HostSession.Configuration`.
 - **HEVC low-latency rate control** (`kVTVideoEncoderSpecification_EnableLowLatencyRateControl`) may be rejected on some macOS and Apple-silicon combinations. The encoder falls back to a normal hardware session and logs a warning.
-- **Pointer feel**: tune `TrackpadSurfaceView.pointerScale` and `PointerAcceleration`.
+- **Pointer feel**: tune `TrackpadInterpreter.Configuration` (`pointerScale`, `scrollGain`, `movementSlop`) and `PointerAcceleration`.
 - **Injected modifier keys** are posted as `flagsChanged` events. Some apps may need tweaks for held-modifier shortcuts, such as holding ⌘ for the ⌘-Tab switcher.
 
 ## Known limits
@@ -247,5 +247,6 @@ Things most likely to need attention on first run:
 These are tracked in the PRD:
 
 - A hinge or fold posture API (laptop mode turns on whenever the window is taller than it is wide)
-- Momentum scrolling, pinch-zoom, three-finger gestures, key repeat, the system (non-Mac) keyboard and non-US layouts
+- Momentum scrolling beyond what macOS adds after a scroll ends, key repeat, the system (non-Mac) keyboard and non-US layouts
+- Three-finger swipes are posted as the system dock-swipe event. That private event layout is the one macOS 26 still accepts; a later macOS may ignore it
 - Notarization and a Developer ID release pipeline

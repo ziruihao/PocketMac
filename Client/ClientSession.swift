@@ -23,6 +23,10 @@ final class ClientSession: ObservableObject {
     @Published private(set) var statsText = ""
     @Published private(set) var progressText = ""
     @Published private(set) var connectionText = ""
+    /// The Mac's focused Accessibility element is a text field.
+    @Published private(set) var textInputFocused = false
+    /// Bumps when that element changes, including from one text field to another.
+    @Published private(set) var textFocusGeneration: UInt32 = 0
 
     let renderer = VideoRenderer()
 
@@ -56,6 +60,8 @@ final class ClientSession: ObservableObject {
     func connect(to mac: PeerDevice, cloud: CloudServices, forceRelay: Bool) {
         state = .connecting
         progressText = "Finding a route to \(mac.name)…"
+        textInputFocused = false
+        textFocusGeneration = 0
         renderer.reset()
         let options = forceRelay ? IceAgent.Options.relayOnly : IceAgent.Options()
         let hello = makeHello()
@@ -95,6 +101,8 @@ final class ClientSession: ObservableObject {
     func connect(host: String, port: UInt16) {
         state = .connecting
         progressText = "Connecting to \(host)…"
+        textInputFocused = false
+        textFocusGeneration = 0
         renderer.reset()
         let hello = makeHello()
 
@@ -107,6 +115,8 @@ final class ClientSession: ObservableObject {
     func disconnect() {
         queue.async { [self] in teardown(sendBye: true) }
         state = .idle
+        textInputFocused = false
+        textFocusGeneration = 0
         renderer.reset()
     }
 
@@ -284,6 +294,13 @@ final class ClientSession: ObservableObject {
         case .bye:
             fail("The Mac ended the session.")
 
+        case let .textInputFocus(focused, generation):
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                if self.textInputFocused != focused { self.textInputFocused = focused }
+                if self.textFocusGeneration != generation { self.textFocusGeneration = generation }
+            }
+
         case .hello, .keyframeRequest, .input, .ping, .report, .viewport:
             break
         }
@@ -319,6 +336,8 @@ final class ClientSession: ObservableObject {
         teardown(sendBye: false)
         DispatchQueue.main.async { [weak self] in
             self?.state = .failed(reason)
+            self?.textInputFocused = false
+            self?.textFocusGeneration = 0
             self?.renderer.reset()
         }
     }

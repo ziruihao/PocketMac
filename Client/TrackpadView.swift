@@ -2,116 +2,100 @@ import PocketMacProtocol
 import SwiftUI
 import UIKit
 
-/// Touch surface that behaves like a Mac trackpad:
-/// - one-finger drag moves the pointer (with acceleration)
-/// - tap clicks, a quick second tap double-clicks
-/// - two-finger tap right-clicks
-/// - two-finger drag scrolls (natural direction)
-/// - press-and-hold then drag performs a click-drag
-final class TrackpadSurfaceView: UIView, UIGestureRecognizerDelegate {
+/// Full-surface trackpad. Touches are classified into the gestures a Mac
+/// trackpad already produces — move, click, right-click, drag, scroll,
+/// pinch-zoom, swipe — and the host posts those system events.
+final class TrackpadSurfaceView: UIView {
     var onEvent: ((InputEvent) -> Void)?
-    var pointerScale: Double = 1.6
 
-    private let acceleration = PointerAcceleration()
-    private var lastPanTimestamp: TimeInterval = 0
-    private var lastDragLocation: CGPoint = .zero
-    private var lastClickTime: TimeInterval = 0
-    private var clickCount: UInt8 = 0
+    private var interpreter = TrackpadInterpreter()
+    private var active: [UITouch: Int] = [:]
+    private var nextID = 1
+    private var lastContacts: [TrackpadContact] = []
+    private var wake: DispatchWorkItem?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         isMultipleTouchEnabled = true
-        setUpGestures()
+        isExclusiveTouch = true
+        backgroundColor = .clear
     }
 
     required init?(coder: NSCoder) {
         fatalError("init(coder:) is not supported")
     }
 
-    private func setUpGestures() {
-        let move = UIPanGestureRecognizer(target: self, action: #selector(handleMove(_:)))
-        move.minimumNumberOfTouches = 1
-        move.maximumNumberOfTouches = 1
-
-        let scroll = UIPanGestureRecognizer(target: self, action: #selector(handleScroll(_:)))
-        scroll.minimumNumberOfTouches = 2
-        scroll.maximumNumberOfTouches = 2
-
-        let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
-        tap.numberOfTouchesRequired = 1
-
-        let rightTap = UITapGestureRecognizer(target: self, action: #selector(handleRightTap(_:)))
-        rightTap.numberOfTouchesRequired = 2
-
-        let drag = UILongPressGestureRecognizer(target: self, action: #selector(handleDrag(_:)))
-        drag.minimumPressDuration = 0.3
-        drag.allowableMovement = 8
-
-        [move, scroll, tap, rightTap, drag].forEach(addGestureRecognizer)
-    }
-
-    @objc private func handleMove(_ gesture: UIPanGestureRecognizer) {
-        switch gesture.state {
-        case .began:
-            lastPanTimestamp = CACurrentMediaTime()
-            gesture.setTranslation(.zero, in: self)
-        case .changed:
-            let now = CACurrentMediaTime()
-            let t = gesture.translation(in: self)
-            gesture.setTranslation(.zero, in: self)
-            let accelerated = acceleration.apply(dx: t.x, dy: t.y, elapsedSeconds: now - lastPanTimestamp)
-            lastPanTimestamp = now
-            onEvent?(.mouseMove(dx: Float(accelerated.dx * pointerScale), dy: Float(accelerated.dy * pointerScale)))
-        default:
-            break
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        super.touchesBegan(touches, with: event)
+        for touch in touches where active[touch] == nil {
+            active[touch] = nextID
+            nextID += 1
         }
+        ingest(removing: [], cancelled: false)
     }
 
-    @objc private func handleScroll(_ gesture: UIPanGestureRecognizer) {
-        let t = gesture.translation(in: self)
-        gesture.setTranslation(.zero, in: self)
-        let phase: PocketMacProtocol.ScrollPhase
-        switch gesture.state {
-        case .began: phase = .began
-        case .changed: phase = .changed
-        case .ended, .cancelled, .failed: phase = .ended
-        default: return
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+        super.touchesMoved(touches, with: event)
+        ingest(removing: [], cancelled: false)
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        super.touchesEnded(touches, with: event)
+        ingest(removing: touches, cancelled: false)
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        super.touchesCancelled(touches, with: event)
+        ingest(removing: touches, cancelled: true)
+    }
+
+    func endGestures() {
+        wake?.cancel()
+        wake = nil
+        active.removeAll()
+        lastContacts = []
+        deliver(interpreter.reset())
+    }
+
+    override func willMove(toWindow newWindow: UIWindow?) {
+        super.willMove(toWindow: newWindow)
+        if newWindow == nil { endGestures() }
+    }
+
+    private func ingest(removing: Set<UITouch>, cancelled: Bool) {
+        var contacts: [TrackpadContact] = []
+        for (touch, id) in active where !removing.contains(touch) {
+            let point = touch.location(in: self)
+            contacts.append(TrackpadContact(id: id, x: Double(point.x), y: Double(point.y)))
         }
-        onEvent?(.scroll(dx: Float(t.x * 2), dy: Float(t.y * 2), phase: phase))
+        for touch in removing { active.removeValue(forKey: touch) }
+        lastContacts = contacts
+        let fullyCancelled = cancelled && contacts.isEmpty
+        deliver(interpreter.handle(contacts: contacts, time: CACurrentMediaTime(), cancelled: fullyCancelled))
     }
 
-    @objc private func handleTap(_ gesture: UITapGestureRecognizer) {
-        guard gesture.state == .ended else { return }
-        let now = CACurrentMediaTime()
-        clickCount = (now - lastClickTime < 0.35 && clickCount < 3) ? clickCount + 1 : 1
-        lastClickTime = now
-        onEvent?(.mouseButton(.left, isDown: true, clickCount: clickCount))
-        onEvent?(.mouseButton(.left, isDown: false, clickCount: clickCount))
-    }
-
-    @objc private func handleRightTap(_ gesture: UITapGestureRecognizer) {
-        guard gesture.state == .ended else { return }
-        onEvent?(.mouseButton(.right, isDown: true, clickCount: 1))
-        onEvent?(.mouseButton(.right, isDown: false, clickCount: 1))
-    }
-
-    @objc private func handleDrag(_ gesture: UILongPressGestureRecognizer) {
-        let location = gesture.location(in: self)
-        switch gesture.state {
-        case .began:
-            lastDragLocation = location
+    private func deliver(_ outcome: TrackpadOutcome) {
+        var pressed = false
+        var released = false
+        for event in outcome.events {
+            if case .mouseButton(.left, true, _) = event { pressed = true }
+            if case .mouseButton(.left, false, _) = event { released = true }
+            onEvent?(event)
+        }
+        if pressed, !released {
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
-            onEvent?(.mouseButton(.left, isDown: true, clickCount: 1))
-        case .changed:
-            let dx = (location.x - lastDragLocation.x) * pointerScale
-            let dy = (location.y - lastDragLocation.y) * pointerScale
-            lastDragLocation = location
-            onEvent?(.mouseMove(dx: Float(dx), dy: Float(dy)))
-        case .ended, .cancelled, .failed:
-            onEvent?(.mouseButton(.left, isDown: false, clickCount: 1))
-        default:
-            break
         }
+        wake?.cancel()
+        wake = nil
+        guard let wakeAt = outcome.wakeAt else { return }
+        let delay = max(0, wakeAt - CACurrentMediaTime())
+        let item = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            let outcome = self.interpreter.handle(contacts: self.lastContacts, time: CACurrentMediaTime())
+            self.deliver(outcome)
+        }
+        wake = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item)
     }
 }
 
@@ -127,5 +111,9 @@ struct TrackpadView: UIViewRepresentable {
 
     func updateUIView(_ view: TrackpadSurfaceView, context: Context) {
         view.onEvent = onEvent
+    }
+
+    static func dismantleUIView(_ uiView: TrackpadSurfaceView, coordinator: ()) {
+        uiView.endGestures()
     }
 }

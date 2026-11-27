@@ -33,23 +33,31 @@ public enum InputEvent: Equatable {
     case mouseMoveAbsolute(x: Float, y: Float)
     case mouseButton(MouseButton, isDown: Bool, clickCount: UInt8)
     /// Pixel scroll deltas; positive `dy` scrolls content down (finger moves down).
+    /// A horizontal scroll is also what AppKit uses to track a two-finger page swipe.
     case scroll(dx: Float, dy: Float, phase: ScrollPhase)
+    /// Pinch zoom. `magnification` is the incremental factor a trackpad magnify
+    /// event carries: 0 is no change, positive zooms in.
+    case magnify(magnification: Float, phase: ScrollPhase)
+    /// Three-or-more-finger swipe, in trackpad points since the previous event.
+    /// Positive `dy` is toward the bottom of the phone. The host posts the
+    /// system dock swipe (spaces, Mission Control, App Exposé).
+    case swipe(dx: Float, dy: Float, phase: ScrollPhase)
     /// macOS virtual key code (`kVK_*`), with the modifiers held at the time.
     case key(code: UInt16, isDown: Bool, modifiers: ModifierFlags)
     /// Literal text, injected as a Unicode string independent of keyboard layout.
     case text(String)
 
-    /// Whether the event must arrive, in order. Pointer motion and scroll are
-    /// superseded by the next event, so they are sent fire-and-forget.
+    /// Whether the event must arrive, in order. Pointer motion and continuous
+    /// gestures are superseded by the next event, so they are sent fire-and-forget.
     public var requiresReliableDelivery: Bool {
         switch self {
-        case .mouseMove, .mouseMoveAbsolute, .scroll: return false
+        case .mouseMove, .mouseMoveAbsolute, .scroll, .magnify, .swipe: return false
         case .mouseButton, .key, .text: return true
         }
     }
 
     private enum Kind: UInt8 {
-        case mouseMove = 1, mouseMoveAbsolute, mouseButton, scroll, key, text
+        case mouseMove = 1, mouseMoveAbsolute, mouseButton, scroll, key, text, magnify, swipe
     }
 
     func encode(into writer: inout ByteWriter) {
@@ -69,6 +77,15 @@ public enum InputEvent: Equatable {
             writer.write(clickCount)
         case let .scroll(dx, dy, phase):
             writer.write(Kind.scroll.rawValue)
+            writer.write(dx)
+            writer.write(dy)
+            writer.write(phase.rawValue)
+        case let .magnify(magnification, phase):
+            writer.write(Kind.magnify.rawValue)
+            writer.write(magnification)
+            writer.write(phase.rawValue)
+        case let .swipe(dx, dy, phase):
+            writer.write(Kind.swipe.rawValue)
             writer.write(dx)
             writer.write(dy)
             writer.write(phase.rawValue)
@@ -99,6 +116,15 @@ public enum InputEvent: Equatable {
             let dy = try reader.readFloat()
             guard let phase = ScrollPhase(rawValue: try reader.readUInt8()) else { throw WireError.invalidValue }
             return .scroll(dx: dx, dy: dy, phase: phase)
+        case .magnify:
+            let magnification = try reader.readFloat()
+            guard let phase = ScrollPhase(rawValue: try reader.readUInt8()) else { throw WireError.invalidValue }
+            return .magnify(magnification: magnification, phase: phase)
+        case .swipe:
+            let dx = try reader.readFloat()
+            let dy = try reader.readFloat()
+            guard let phase = ScrollPhase(rawValue: try reader.readUInt8()) else { throw WireError.invalidValue }
+            return .swipe(dx: dx, dy: dy, phase: phase)
         case .key:
             return .key(
                 code: try reader.readUInt16(),

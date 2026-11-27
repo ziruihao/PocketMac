@@ -17,6 +17,10 @@ struct KeyboardView: UIViewRepresentable {
     func updateUIView(_ view: KeyboardSurfaceView, context: Context) {
         view.onEvent = send
     }
+
+    static func dismantleUIView(_ uiView: KeyboardSurfaceView, coordinator: ()) {
+        uiView.endInteraction()
+    }
 }
 
 /// One multi-touch view for the whole keyboard. Raw `touchesBegan` gives the
@@ -97,6 +101,24 @@ final class KeyboardSurfaceView: UIView {
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
         touches.forEach(release(touch:))
+    }
+
+    override func willMove(toWindow newWindow: UIWindow?) {
+        super.willMove(toWindow: newWindow)
+        if newWindow == nil { endInteraction() }
+    }
+
+    /// Releases anything still down when the keyboard is swapped out for the trackpad.
+    func endInteraction() {
+        for touch in Array(pressedKeyByTouch.keys) {
+            release(touch: touch)
+        }
+        releaseLatchedModifiers()
+        if capsLock, let key = specs.values.first(where: { $0.modifier == .capsLock }) {
+            capsLock = false
+            onEvent?(.key(code: key.code, isDown: false, modifiers: currentModifiers))
+            refreshKeys()
+        }
     }
 
     // MARK: - Key semantics
