@@ -20,6 +20,7 @@ struct StreamScreen: View {
                             .frame(height: geo.size.height / 2)
                         LaptopDeck(send: session.send)
                             .frame(height: geo.size.height / 2)
+                            .zIndex(1)
                     }
                 } else {
                     desktop(trackpadOverlay: true)
@@ -31,6 +32,8 @@ struct StreamScreen: View {
         .ignoresSafeArea(.container, edges: .all)
         .statusBarHidden()
         .persistentSystemOverlays(.hidden)
+        // Otherwise iOS holds back touches near screen edges to check for system swipes.
+        .defersSystemGestures(on: .all)
     }
 
     private func desktop(trackpadOverlay: Bool) -> some View {
@@ -54,7 +57,9 @@ private struct LaptopDeck: View {
         GeometryReader { geo in
             VStack(spacing: 8) {
                 KeyboardView(send: send)
+                    .padding(.horizontal, 4)
                     .frame(height: geo.size.height * 0.62)
+                    .zIndex(1) // key popups draw above the desktop and trackpad
                 TrackpadView(onEvent: send)
                     .background(
                         RoundedRectangle(cornerRadius: 12)

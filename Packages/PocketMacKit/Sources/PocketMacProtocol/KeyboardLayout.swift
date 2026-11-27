@@ -18,6 +18,12 @@ public struct KeySpec: Equatable, Identifiable {
 
     public var modifier: ModifierFlags? { MacKeyCode.modifier(for: code) }
 
+    /// Keys that type a visible character and so get an iOS-style popup
+    /// preview. Named keys (esc, arrows, return, ...) carry an explicit id.
+    public var isCharacterKey: Bool {
+        modifier == nil && label.count == 1 && id == label
+    }
+
     public func displayLabel(shift: Bool) -> String {
         guard shift else { return label }
         if let shiftedLabel { return shiftedLabel }

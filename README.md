@@ -11,7 +11,7 @@ project.yml                     XcodeGen spec for both apps (generates PocketMac
 Packages/PocketMacKit/          Shared Swift package
   Sources/PocketMacProtocol/    Wire protocol, framing, reliable input, HEVC helpers, keyboard layout (platform-neutral, unit-tested)
   Sources/PocketMacTransport/   Network.framework UDP channel + listener (Apple platforms only)
-  Tests/PocketMacProtocolTests/ 35 XCTest cases
+  Tests/PocketMacProtocolTests/ 40 XCTest cases
 Host/                           macOS menu-bar app (ScreenCaptureKit -> VideoToolbox HEVC -> UDP; CGEvent input injection)
 Client/                         iOS app (UDP -> HEVC decode/render; laptop mode in portrait, full-screen trackpad in landscape)
 .github/workflows/ci.yml        Linux package tests + macOS runner that builds both apps unsigned
@@ -56,7 +56,7 @@ Usage:
 - **Portrait (laptop mode)**: the top half is the desktop and the bottom half is the keyboard plus trackpad.
 - **Landscape**: the full-screen desktop, and the whole screen acts as a trackpad.
 - **Trackpad**: one finger moves the pointer, tap to click, tap twice quickly to double-click, two-finger tap to right-click, two-finger drag to scroll, and press-and-hold then drag to click-drag.
-- **Keyboard**: modifier keys latch. Tap ⌘ then C to send ⌘C; the modifier releases after the next key. Tap a latched modifier again to cancel it. Caps lock toggles. The key codes assume a US (ANSI) keyboard layout on the Mac.
+- **Keyboard**: each key registers on first contact, and several fingers can be down at once. Character keys show an iOS-style popup preview; other keys highlight and shrink slightly. Every press gives a light haptic. Modifier keys latch. Tap ⌘ then C to send ⌘C; the modifier releases after the next key. Tap a latched modifier again to cancel it. Caps lock toggles. The key codes assume a US (ANSI) keyboard layout on the Mac.
 - **Stats and Disconnect**: the ⋯ button in the corner of the desktop shows fps, bitrate, RTT and lost frames, and has a Disconnect button.
 
 ### Networking notes
@@ -98,7 +98,7 @@ This prototype was written on a Linux VM without Xcode. CI compiles it on macOS,
 
 | Part | Status |
 |---|---|
-| `PocketMacProtocol` (protocol, framing, reassembly, reliable input, HEVC parsing, bitrate, keyboard layout) | Built and **35 unit tests pass** with Swift 6.0.3 on Linux |
+| `PocketMacProtocol` (protocol, framing, reassembly, reliable input, HEVC parsing, bitrate, keyboard layout and hit-testing) | Built and **40 unit tests pass** with Swift 6.0.3 on Linux |
 | `project.yml` | Generated successfully with XcodeGen 2.42 on Linux; both targets link the local package |
 | `PocketMacTransport`, `Host/`, `Client/` (Network.framework, ScreenCaptureKit, VideoToolbox, AVFoundation, CGEvent, SwiftUI) | **Compiles** (unsigned Debug builds for macOS and generic iOS) with Xcode 16.4 on the GitHub macOS runner in CI. Package tests also pass on macOS |
 | Runtime behavior (capture, encode, decode, latency, input injection, permissions, gestures, orientation switching) | **Not tested.** Needs a real Mac and iPhone |
