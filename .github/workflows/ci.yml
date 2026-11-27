@@ -12,9 +12,29 @@ jobs:
     container: swift:6.0
     steps:
       - uses: actions/checkout@v4
+      - name: Start coturn for the TURN relay tests
+        run: |
+          apt-get update -qq && apt-get install -y -qq coturn > /dev/null
+          turnserver -n --listening-ip=127.0.0.1 --relay-ip=127.0.0.1 --listening-port=3478 \
+            --realm=pocketmac.test --user=test:secret --lt-cred-mech --allow-loopback-peers \
+            --no-tls --no-dtls --no-cli --log-file=stdout > /tmp/turn.log 2>&1 &
       - name: swift test
         working-directory: Packages/PocketMacKit
+        env:
+          POCKETMAC_TEST_TURN: "127.0.0.1:3478:test:secret"
         run: swift test
+
+  worker:
+    name: TURN credential Worker
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: node --test
+        working-directory: worker
+        run: npm test
 
   apple:
     name: Apps (macOS runner, unsigned)

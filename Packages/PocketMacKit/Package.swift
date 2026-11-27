@@ -10,6 +10,7 @@ let package = Package(
     products: [
         .library(name: "PocketMacProtocol", targets: ["PocketMacProtocol"]),
         .library(name: "PocketMacCrypto", targets: ["PocketMacCrypto"]),
+        .library(name: "PocketMacConnectivity", targets: ["PocketMacConnectivity"]),
         .library(name: "PocketMacTransport", targets: ["PocketMacTransport"]),
     ],
     dependencies: [
@@ -25,9 +26,19 @@ let package = Package(
                 .product(name: "Crypto", package: "swift-crypto", condition: .when(platforms: [.linux])),
             ]
         ),
+        // STUN/TURN/ICE over BSD UDP sockets and the encrypted channel on top. Portable to Linux.
+        .target(
+            name: "PocketMacConnectivity",
+            dependencies: [
+                "PocketMacProtocol",
+                "PocketMacCrypto",
+                .product(name: "Crypto", package: "swift-crypto", condition: .when(platforms: [.linux])),
+            ]
+        ),
         // Network.framework wrapper. Compiles to an empty module on Linux.
         .target(name: "PocketMacTransport", dependencies: ["PocketMacProtocol"]),
         .testTarget(name: "PocketMacProtocolTests", dependencies: ["PocketMacProtocol"]),
         .testTarget(name: "PocketMacCryptoTests", dependencies: ["PocketMacCrypto"]),
+        .testTarget(name: "PocketMacConnectivityTests", dependencies: ["PocketMacConnectivity", "PocketMacCrypto", "PocketMacProtocol"]),
     ]
 )
