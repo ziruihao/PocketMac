@@ -4,14 +4,17 @@ import Network
 import PocketMacProtocol
 import PocketMacTransport
 
-/// Owns the network listener, the active client, and the capture → encode →
-/// send pipeline. All state is confined to `queue`.
+/// Owns the active client and the capture → encode → send pipeline. Clients
+/// arrive as encrypted channels from the iCloud responder, or (debug only)
+/// through the plaintext UDP listener. All state is confined to `queue`.
 final class HostSession: @unchecked Sendable {
     struct Status: Equatable {
+        /// The plaintext LAN debug listener.
         var isListening = false
         var port: UInt16 = PocketMacWire.defaultPort
         var clientName: String?
         var clientAddress: String?
+        var clientEncrypted = false
         var streamWidth = 0
         var streamHeight = 0
         var bitrate = 0
@@ -33,14 +36,15 @@ final class HostSession: @unchecked Sendable {
     var onStatus: ((Status) -> Void)?
 
     private let configuration: Configuration
-    private let queue = DispatchQueue(label: "pocketmac.host.session", qos: .userInteractive)
+    /// Remote channels must be created on this queue (they are confined to it).
+    let queue = DispatchQueue(label: "pocketmac.host.session", qos: .userInteractive)
     private let capturer = ScreenCapturer()
     private let encoder: HEVCEncoder
     private let injector = InputInjector()
 
     private var listener: DatagramListener?
-    private var candidates: [ObjectIdentifier: (channel: DatagramChannel, createdMicros: UInt64)] = [:]
-    private var client: DatagramChannel?
+    private var candidates: [ObjectIdentifier: (channel: MessageChannel, createdMicros: UInt64)] = [:]
+    private var client: MessageChannel?
     private var lastHeardMicros: UInt64 = 0
     private var receiver = OrderedReliableReceiver()
     private var bitrateController: BitrateController
@@ -76,9 +80,21 @@ final class HostSession: @unchecked Sendable {
 
     // MARK: - Lifecycle
 
-    func start(port: UInt16) {
+    func start() {
         queue.async { [self] in
-            stopLocked()
+            startTimer()
+            publish()
+        }
+    }
+
+    /// Hands over an authenticated channel; the client's `hello` then starts streaming.
+    func adopt(_ channel: MessageChannel) {
+        queue.async { [self] in adoptCandidate(channel) }
+    }
+
+    func startDebugListener(port: UInt16) {
+        queue.async { [self] in
+            stopDebugListenerLocked()
             do {
                 let listener = try DatagramListener(port: port, queue: queue)
                 listener.onNewChannel = { [weak self] channel in self?.adoptCandidate(channel) }
@@ -101,7 +117,6 @@ final class HostSession: @unchecked Sendable {
                 listener.start()
                 self.listener = listener
                 status.port = port
-                startTimer()
             } catch {
                 status.lastError = "Could not listen on UDP \(port): \(error)"
             }
@@ -109,26 +124,38 @@ final class HostSession: @unchecked Sendable {
         }
     }
 
-    func stop() {
+    func stopDebugListener() {
         queue.async { [self] in
-            stopLocked()
+            stopDebugListenerLocked()
             publish()
         }
     }
 
-    private func stopLocked() {
-        disconnectClient(notify: true)
-        for (_, entry) in candidates { entry.channel.cancel() }
-        candidates.removeAll()
+    func stop() {
+        queue.async { [self] in
+            disconnectClient(notify: true)
+            for (_, entry) in candidates { entry.channel.cancel() }
+            candidates.removeAll()
+            stopDebugListenerLocked()
+            timer?.cancel()
+            timer = nil
+            publish()
+        }
+    }
+
+    private func stopDebugListenerLocked() {
+        if let client, !client.isEncrypted { disconnectClient(notify: true) }
+        for (id, entry) in candidates where !entry.channel.isEncrypted {
+            entry.channel.cancel()
+            candidates[id] = nil
+        }
         listener?.cancel()
         listener = nil
-        timer?.cancel()
-        timer = nil
         status.isListening = false
     }
 
     private func startTimer() {
-        timer?.cancel()
+        guard timer == nil else { return }
         let timer = DispatchSource.makeTimerSource(queue: queue)
         timer.schedule(deadline: .now() + 0.5, repeating: 0.5)
         timer.setEventHandler { [weak self] in self?.tick() }
@@ -151,31 +178,26 @@ final class HostSession: @unchecked Sendable {
 
     // MARK: - Channels
 
-    private func adoptCandidate(_ channel: DatagramChannel) {
+    private func adoptCandidate(_ channel: MessageChannel) {
         let id = ObjectIdentifier(channel)
         candidates[id] = (channel, MonotonicClock.nowMicros())
         channel.onMessage = { [weak self, weak channel] message in
             guard let self, let channel else { return }
             self.handle(message, from: channel)
         }
-        channel.onStateChange = { [weak self, weak channel] state in
+        channel.onClose = { [weak self, weak channel] reason in
             guard let self, let channel else { return }
-            switch state {
-            case .failed, .cancelled:
-                self.candidates[ObjectIdentifier(channel)] = nil
-                if channel === self.client {
-                    self.status.lastError = "Client connection closed"
-                    self.disconnectClient(notify: false)
-                    self.publish()
-                }
-            default:
-                break
+            self.candidates[ObjectIdentifier(channel)] = nil
+            if channel === self.client {
+                self.status.lastError = "Client connection closed: \(reason)"
+                self.disconnectClient(notify: false)
+                self.publish()
             }
         }
         channel.start()
     }
 
-    private func handle(_ message: Message, from channel: DatagramChannel) {
+    private func handle(_ message: Message, from channel: MessageChannel) {
         if case let .hello(hello) = message {
             accept(channel, hello: hello)
             return
@@ -215,7 +237,7 @@ final class HostSession: @unchecked Sendable {
         }
     }
 
-    private func accept(_ channel: DatagramChannel, hello: Hello) {
+    private func accept(_ channel: MessageChannel, hello: Hello) {
         lastHeardMicros = MonotonicClock.nowMicros()
         guard channel !== client else {
             // The client retransmits hello until it sees an ack.
@@ -238,6 +260,7 @@ final class HostSession: @unchecked Sendable {
         status.bitrate = bitrateController.current
         status.clientName = hello.deviceName
         status.clientAddress = channel.remoteDescription
+        status.clientEncrypted = channel.isEncrypted
         status.framesSent = 0
         status.lastError = nil
 
@@ -304,6 +327,7 @@ final class HostSession: @unchecked Sendable {
         encoder.invalidate()
         status.clientName = nil
         status.clientAddress = nil
+        status.clientEncrypted = false
         status.streamWidth = 0
         status.streamHeight = 0
         status.roundTripMillis = nil

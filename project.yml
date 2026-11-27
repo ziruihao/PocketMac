@@ -12,14 +12,22 @@ packages:
   PocketMacKit:
     path: Packages/PocketMacKit
 
+# CloudKit container, TURN Worker and team ID live here (plus the optional,
+# git-ignored Config/Local.xcconfig it includes).
+configFiles:
+  Debug: Config/PocketMac.xcconfig
+  Release: Config/PocketMac.xcconfig
+
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    # Set your Apple Developer team ID here, or pick it in Xcode's Signing tab.
-    DEVELOPMENT_TEAM: ""
+    # DEVELOPMENT_TEAM comes from Config/Local.xcconfig (or pick a team in Xcode's Signing tab).
     CODE_SIGN_STYLE: Automatic
     MARKETING_VERSION: "0.1.0"
     CURRENT_PROJECT_VERSION: "1"
+  configs:
+    Release:
+      POCKETMAC_APS_ENVIRONMENT: production
 
 targets:
   PocketMacHost:
@@ -27,9 +35,15 @@ targets:
     platform: macOS
     sources:
       - path: Host
-    dependencies:
+    dependencies: &kitDependencies
       - package: PocketMacKit
         product: PocketMacProtocol
+      - package: PocketMacKit
+        product: PocketMacCrypto
+      - package: PocketMacKit
+        product: PocketMacConnectivity
+      - package: PocketMacKit
+        product: PocketMacCloud
       - package: PocketMacKit
         product: PocketMacTransport
     info:
@@ -41,12 +55,21 @@ targets:
         LSUIElement: true
         LSApplicationCategoryType: public.app-category.productivity
         NSHumanReadableCopyright: ""
+        PocketMacCloudKitContainer: $(POCKETMAC_CLOUDKIT_CONTAINER)
+        PocketMacTurnWorkerHost: $(POCKETMAC_TURN_WORKER_HOST)
+        PocketMacTurnAppToken: $(POCKETMAC_TURN_APP_TOKEN)
     entitlements:
       path: Host/PocketMacHost.entitlements
       properties:
-        # Input injection (CGEvent posting) and the UDP listener need an
+        # Input injection (CGEvent posting) and raw UDP sockets need an
         # unsandboxed app; the host ships via Developer ID, not the App Store.
         com.apple.security.app-sandbox: false
+        # iCloud device registry and signaling, plus silent pushes for new offers.
+        com.apple.developer.icloud-container-identifiers:
+          - $(POCKETMAC_CLOUDKIT_CONTAINER)
+        com.apple.developer.icloud-services:
+          - CloudKit
+        com.apple.developer.aps-environment: $(POCKETMAC_APS_ENVIRONMENT)
     settings:
       base:
         PRODUCT_NAME: PocketMac
@@ -60,11 +83,7 @@ targets:
     platform: iOS
     sources:
       - path: Client
-    dependencies:
-      - package: PocketMacKit
-        product: PocketMacProtocol
-      - package: PocketMacKit
-        product: PocketMacTransport
+    dependencies: *kitDependencies
     info:
       path: Client/Info.plist
       properties:
@@ -81,6 +100,19 @@ targets:
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
         NSLocalNetworkUsageDescription: PocketMac connects directly to your Mac to stream its screen and send keyboard and trackpad input.
+        UIBackgroundModes:
+          - remote-notification
+        PocketMacCloudKitContainer: $(POCKETMAC_CLOUDKIT_CONTAINER)
+        PocketMacTurnWorkerHost: $(POCKETMAC_TURN_WORKER_HOST)
+        PocketMacTurnAppToken: $(POCKETMAC_TURN_APP_TOKEN)
+    entitlements:
+      path: Client/PocketMacClient.entitlements
+      properties:
+        com.apple.developer.icloud-container-identifiers:
+          - $(POCKETMAC_CLOUDKIT_CONTAINER)
+        com.apple.developer.icloud-services:
+          - CloudKit
+        aps-environment: $(POCKETMAC_APS_ENVIRONMENT)
     settings:
       base:
         PRODUCT_NAME: PocketMac

@@ -22,11 +22,21 @@
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>PocketMac connects directly to your Mac to stream its screen and send keyboard and trackpad input.</string>
+	<key>PocketMacCloudKitContainer</key>
+	<string>$(POCKETMAC_CLOUDKIT_CONTAINER)</string>
+	<key>PocketMacTurnAppToken</key>
+	<string>$(POCKETMAC_TURN_APP_TOKEN)</string>
+	<key>PocketMacTurnWorkerHost</key>
+	<string>$(POCKETMAC_TURN_WORKER_HOST)</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>
 		<false/>
 	</dict>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>remote-notification</string>
+	</array>
 	<key>UILaunchScreen</key>
 	<dict/>
 	<key>UIRequiresFullScreen</key>

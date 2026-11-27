@@ -8,3 +8,11 @@ DerivedData/
 xcuserdata/
 *.xcuserstate
 .DS_Store
+
+# Personal build settings (team ID, TURN Worker token)
+Config/Local.xcconfig
+
+# Worker
+worker/node_modules/
+worker/.wrangler/
+worker/.dev.vars

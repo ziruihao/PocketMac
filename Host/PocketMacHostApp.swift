@@ -1,16 +1,43 @@
+import AppKit
+import PocketMacConnectivity
 import SwiftUI
+
+final class HostAppDelegate: NSObject, NSApplicationDelegate {
+    let controller = HostController()
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        // Silent CloudKit pushes wake signaling as soon as the iPhone sends an offer.
+        NSApp.registerForRemoteNotifications()
+    }
+
+    func application(_ application: NSApplication, didReceiveRemoteNotification userInfo: [String: Any]) {
+        controller.handleRemoteNotification(userInfo)
+    }
+
+    func application(_ application: NSApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
+        NSLog("PocketMac: push registration failed, relying on polling: \(error)")
+    }
+}
 
 @main
 struct PocketMacHostApp: App {
-    @StateObject private var controller = HostController()
+    @NSApplicationDelegateAdaptor(HostAppDelegate.self) private var appDelegate
 
     var body: some Scene {
         MenuBarExtra {
-            HostMenuView(controller: controller)
+            HostMenuView(controller: appDelegate.controller)
         } label: {
-            Image(systemName: controller.status.clientName == nil ? "laptopcomputer" : "laptopcomputer.and.iphone")
+            HostMenuLabel(controller: appDelegate.controller)
         }
         .menuBarExtraStyle(.window)
+    }
+}
+
+struct HostMenuLabel: View {
+    @ObservedObject var controller: HostController
+
+    var body: some View {
+        Image(systemName: controller.status.clientName == nil ? "laptopcomputer" : "laptopcomputer.and.iphone")
     }
 }
 
@@ -23,7 +50,10 @@ struct HostMenuView: View {
 
             permissionsSection
             Divider()
-            connectionSection
+            cloudSection
+            Divider()
+            streamingSection
+            debugSection
             Divider()
 
             Toggle("Launch at login", isOn: Binding(
@@ -62,48 +92,115 @@ struct HostMenuView: View {
         }
     }
 
-    private var connectionSection: some View {
+    private var cloudSection: some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack {
+            Text("iCloud").font(.subheadline).foregroundStyle(.secondary)
+            HStack(alignment: .top) {
                 Circle()
-                    .fill(controller.status.isListening ? Color.green : Color.red)
+                    .fill(controller.cloudReady ? Color.green : Color.orange)
                     .frame(width: 8, height: 8)
-                Text(controller.status.isListening ? "Listening on UDP \(controller.status.port)" : "Not listening")
+                    .padding(.top, 4)
+                Text(controller.cloudStatus)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-
-            HStack {
-                Text("Port")
-                TextField("Port", text: $controller.portText)
-                    .textFieldStyle(.roundedBorder)
-                    .frame(width: 80)
-                Button(controller.status.isListening ? "Restart" : "Start") { controller.startListening() }
-                if controller.status.isListening {
-                    Button("Stop") { controller.stopListening() }
-                }
+            if let fingerprint = controller.keyFingerprint {
+                Text("This Mac's key: \(fingerprint)")
+                    .font(.system(.caption, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
             }
-
-            if !controller.localAddresses.isEmpty {
-                Text("Enter one of these on your iPhone:")
+            if controller.cloudReady && !controller.relayConfigured {
+                Text("No TURN relay configured: connections work when a direct path exists.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                ForEach(controller.localAddresses, id: \.self) { address in
-                    Text(address)
-                        .font(.system(.caption, design: .monospaced))
-                        .textSelection(.enabled)
+            }
+            if controller.pairedPhones.isEmpty {
+                if controller.cloudReady {
+                    Text("Open PocketMac on an iPhone signed in to the same iCloud account to pair it.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            } else {
+                Text("Paired iPhones").font(.caption).foregroundStyle(.secondary)
+                ForEach(controller.pairedPhones) { phone in
+                    HStack {
+                        Image(systemName: "iphone")
+                        VStack(alignment: .leading) {
+                            Text(phone.name)
+                            Text(phone.publicKey.fingerprint)
+                                .font(.system(.caption2, design: .monospaced))
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button("Forget") { controller.forget(phone) }
+                            .buttonStyle(.borderless)
+                            .font(.caption)
+                    }
                 }
             }
+        }
+    }
 
-            if let name = controller.status.clientName {
-                Text("Streaming to \(name)").bold()
+    @ViewBuilder
+    private var streamingSection: some View {
+        if let name = controller.status.clientName {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Image(systemName: controller.status.clientEncrypted ? "lock.fill" : "lock.open.fill")
+                        .foregroundStyle(controller.status.clientEncrypted ? Color.green : Color.orange)
+                    Text("Streaming to \(name)").bold()
+                }
                 if let address = controller.status.clientAddress {
                     Text(address).font(.caption).foregroundStyle(.secondary)
                 }
                 Text(statsLine).font(.system(.caption, design: .monospaced))
             }
+            Divider()
+        }
+        if let error = controller.status.lastError {
+            Text(error).font(.caption).foregroundStyle(.red)
+        }
+    }
 
-            if let error = controller.status.lastError {
-                Text(error).font(.caption).foregroundStyle(.red)
+    private var debugSection: some View {
+        DisclosureGroup("Debug") {
+            VStack(alignment: .leading, spacing: 6) {
+                Toggle("Allow unencrypted LAN connections", isOn: $controller.allowUnencryptedLAN)
+                if controller.allowUnencryptedLAN {
+                    HStack {
+                        Circle()
+                            .fill(controller.status.isListening ? Color.green : Color.red)
+                            .frame(width: 8, height: 8)
+                        Text(controller.status.isListening ? "Listening on UDP \(controller.status.port)" : "Not listening")
+                    }
+                    HStack {
+                        Text("Port")
+                        TextField("Port", text: $controller.portText)
+                            .textFieldStyle(.roundedBorder)
+                            .frame(width: 80)
+                        Button("Restart") { controller.restartDebugListener() }
+                    }
+                    if !controller.localAddresses.isEmpty {
+                        Text("Enter one of these in the iPhone's debug section:")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        ForEach(controller.localAddresses, id: \.self) { address in
+                            Text(address)
+                                .font(.system(.caption, design: .monospaced))
+                                .textSelection(.enabled)
+                        }
+                    }
+                    Text("Traffic in this mode is not encrypted. Use it only on networks you trust.")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                }
+                if let event = controller.lastRemoteEvent {
+                    Text("Last remote event: \(event)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
             }
+            .padding(.top, 4)
         }
     }
 

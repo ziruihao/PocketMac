@@ -1,0 +1,13 @@
+// Copy to Config/Local.xcconfig (git-ignored) and fill in.
+
+// Your Apple Developer team ID (Xcode > Settings > Accounts, or developer.apple.com > Membership).
+DEVELOPMENT_TEAM = ABCDE12345
+
+// Your Worker's host name, without https://
+POCKETMAC_TURN_WORKER_HOST = pocketmac-turn.your-subdomain.workers.dev
+
+// The value you set with `npx wrangler secret put APP_TOKEN`.
+POCKETMAC_TURN_APP_TOKEN = paste-the-app-token-here
+
+// If com.ziruihao.PocketMac.* bundle IDs or the container are taken in your account:
+// POCKETMAC_CLOUDKIT_CONTAINER = iCloud.com.yourname.PocketMac
