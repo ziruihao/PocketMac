@@ -33,7 +33,7 @@ xcodegen generate          # creates PocketMac.xcodeproj (git-ignored; rerun aft
 open PocketMac.xcodeproj
 ```
 
-In Xcode, for **each** of the two targets (`PocketMacHost`, `PocketMacClient`), open **Signing & Capabilities** and pick your team. To avoid doing this after every regeneration, set `DEVELOPMENT_TEAM` in `project.yml` to your team ID instead. If the bundle IDs `com.ziruihao.pocketmac.host` / `.client` are taken in your account, change `PRODUCT_BUNDLE_IDENTIFIER` in `project.yml`.
+In Xcode, for **each** of the two targets (`PocketMacHost`, `PocketMacClient`), open **Signing & Capabilities** and pick your team. To avoid doing this after every regeneration, set `DEVELOPMENT_TEAM` in `project.yml` to your team ID instead. If the bundle IDs `com.ziruihao.PocketMac.host` / `.client` are taken in your account, change `PRODUCT_BUNDLE_IDENTIFIER` in `project.yml`.
 
 ### Mac host
 

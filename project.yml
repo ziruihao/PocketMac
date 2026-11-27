@@ -1,7 +1,7 @@
 name: PocketMac
 
 options:
-  bundleIdPrefix: com.ziruihao.pocketmac
+  bundleIdPrefix: com.ziruihao.PocketMac
   deploymentTarget:
     iOS: "17.0"
     macOS: "14.0"
@@ -50,7 +50,7 @@ targets:
     settings:
       base:
         PRODUCT_NAME: PocketMac
-        PRODUCT_BUNDLE_IDENTIFIER: com.ziruihao.pocketmac.host
+        PRODUCT_BUNDLE_IDENTIFIER: com.ziruihao.PocketMac.host
         ENABLE_HARDENED_RUNTIME: YES
         GENERATE_INFOPLIST_FILE: NO
     scheme: {}
@@ -84,7 +84,7 @@ targets:
     settings:
       base:
         PRODUCT_NAME: PocketMac
-        PRODUCT_BUNDLE_IDENTIFIER: com.ziruihao.pocketmac.client
+        PRODUCT_BUNDLE_IDENTIFIER: com.ziruihao.PocketMac.client
         TARGETED_DEVICE_FAMILY: "1"
         GENERATE_INFOPLIST_FILE: NO
     scheme: {}
