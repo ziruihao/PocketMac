@@ -7,7 +7,9 @@ import PocketMacCrypto
 import Security
 #endif
 
-/// Build-time settings, injected into Info.plist from `Config/PocketMac.xcconfig`.
+/// Build-time settings injected into Info.plist. The CloudKit container comes
+/// from `Config/PocketMac.xcconfig`. The TURN host and app token come from
+/// git-ignored `Config/Local.xcconfig`, which that file includes last.
 public struct CloudConfiguration {
     public var containerIdentifier: String?
     public var turnWorkerHost: String?

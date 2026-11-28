@@ -12,8 +12,10 @@ packages:
   PocketMacKit:
     path: Packages/PocketMacKit
 
-# CloudKit container, TURN Worker and team ID live here (plus the optional,
-# git-ignored Config/Local.xcconfig it includes).
+# Shared defaults (CloudKit container, push environment) live in
+# Config/PocketMac.xcconfig, which includes git-ignored Config/Local.xcconfig
+# last. DEVELOPMENT_TEAM, POCKETMAC_TURN_WORKER_HOST, and
+# POCKETMAC_TURN_APP_TOKEN belong only in Local.xcconfig.
 configFiles:
   Debug: Config/PocketMac.xcconfig
   Release: Config/PocketMac.xcconfig
