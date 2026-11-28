@@ -4,7 +4,7 @@ import UIKit
 
 /// Full-surface trackpad. Touches are classified into the gestures a Mac
 /// trackpad already produces — move, click, right-click, drag, scroll,
-/// pinch-zoom, swipe — and the host posts those system events.
+/// pinch-zoom, swipe, four-finger pinch — and the host posts those system events.
 final class TrackpadSurfaceView: UIView {
     var onEvent: ((InputEvent) -> Void)?
 

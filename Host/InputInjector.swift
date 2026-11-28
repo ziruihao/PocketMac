@@ -15,12 +15,14 @@ final class InputInjector {
     private var lastGestureMicros: UInt64 = 0
     private var dockOrigin = 0.0
     private var dockLastDelta = 0.0
-    /// 1 = horizontal (spaces), 2 = vertical (Mission Control / App Exposé).
+    /// 1 = horizontal (spaces), 2 = vertical (Mission Control / App Exposé), 3 = pinch.
     private var dockAxis = 0
+    private var swipeTracker = DockSwipeTracker()
 
     func reset() {
         closeMagnify()
         closeSwipe()
+        swipeTracker.reset()
         for button in buttonsDown {
             postButton(button, isDown: false, clickCount: 1)
         }
@@ -61,6 +63,8 @@ final class InputInjector {
             postMagnify(magnification, phase: phase)
         case let .swipe(dx, dy, phase):
             postSwipe(dx: dx, dy: dy, phase: phase)
+        case let .dockPinch(delta, phase):
+            postDockPinch(delta, phase: phase)
         case let .key(code, isDown, eventModifiers):
             modifiers = eventModifiers
             postKey(code: code, isDown: isDown, modifiers: eventModifiers)
@@ -159,6 +163,7 @@ final class InputInjector {
     private func postMagnify(_ magnification: Float, phase: ScrollPhase) {
         var phase = phase
         if phase == .ended, !magnifyOpen { return }
+        if phase == .began { closeSwipe() }
         if phase == .began, magnifyOpen {
             postMagnifyEvent(0, hidPhase: 4)
         }
@@ -184,27 +189,51 @@ final class InputInjector {
 
     private func postSwipe(dx: Float, dy: Float, phase: ScrollPhase) {
         var phase = phase
+        if phase == .none { phase = .ended }
+        if phase == .ended, !swipeOpen {
+            swipeTracker.reset()
+            return
+        }
+        if phase == .began {
+            if swipeOpen { finishSwipe() }
+            swipeTracker.reset()
+            closeMagnify()
+        }
+        if phase == .began || phase == .changed {
+            guard let step = swipeTracker.feed(dx: Double(dx), dy: Double(dy)) else {
+                lastGestureMicros = MonotonicClock.nowMicros()
+                return
+            }
+            postDockDelta(step.delta, axis: step.axis.rawValue, phase: step.isFirst ? .began : .changed)
+            return
+        }
+        finishSwipe()
+        swipeTracker.reset()
+    }
+
+    private func postDockPinch(_ separationChange: Float, phase: ScrollPhase) {
+        var phase = phase
+        if phase == .none { phase = .ended }
         if phase == .ended, !swipeOpen { return }
         if phase == .began, swipeOpen { finishSwipe() }
         if phase == .changed, !swipeOpen { phase = .began }
-        if phase == .none { phase = .ended }
+        if phase == .began {
+            swipeTracker.reset()
+            closeMagnify()
+        }
+        let progress = DockSwipeTracker.pinch(separationChange: Double(separationChange))
+        if phase == .changed, progress == 0 {
+            lastGestureMicros = MonotonicClock.nowMicros()
+            return
+        }
+        postDockDelta(progress, axis: DockSwipeAxis.pinch.rawValue, phase: phase)
+    }
 
-        // Contact y grows downward. Dock-swipe progress treats up as positive.
-        let macDX = Double(dx)
-        let macDY = -Double(dy)
+    private func postDockDelta(_ delta: Double, axis: Int, phase: ScrollPhase) {
         if phase == .began {
             dockOrigin = 0
             dockLastDelta = 0
-            dockAxis = 0
-        }
-        if dockAxis == 0, abs(macDX) >= 1 || abs(macDY) >= 1 {
-            dockAxis = abs(macDX) >= abs(macDY) ? 1 : 2
-        }
-        let axis = dockAxis == 0 ? 1 : dockAxis
-        let delta = (axis == 1 ? macDX : macDY) / 350
-        if phase == .changed, delta == 0 {
-            lastGestureMicros = MonotonicClock.nowMicros()
-            return
+            dockAxis = axis
         }
         if phase == .began || phase == .changed {
             dockOrigin += delta
@@ -218,7 +247,7 @@ final class InputInjector {
                 hid = 8 // cancelled: the finger reversed
             }
         }
-        postDockSwipe(origin: dockOrigin, axis: axis, hidPhase: hid, exitSpeed: exitSpeed)
+        postDockSwipe(origin: dockOrigin, axis: dockAxis == 0 ? axis : dockAxis, hidPhase: hid, exitSpeed: exitSpeed)
         swipeOpen = phase == .began || phase == .changed
         lastGestureMicros = MonotonicClock.nowMicros()
     }
@@ -291,6 +320,7 @@ final class InputInjector {
     private func closeSwipe() {
         guard swipeOpen else { return }
         finishSwipe()
+        swipeTracker.reset()
     }
 
     private func finishSwipe() {

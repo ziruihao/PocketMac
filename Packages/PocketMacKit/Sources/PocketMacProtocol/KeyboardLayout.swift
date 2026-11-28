@@ -34,6 +34,18 @@ public struct KeySpec: Equatable, Identifiable {
 public enum KeyboardLayout {
     public static let rowWidth: Double = 14.5
 
+    /// Height at which a letter key is about as tall as it is wide, so the
+    /// keyboard keeps a normal aspect ratio instead of stretching to fill
+    /// whatever space it is given.
+    public static func naturalHeight(width: Double, spacing: Double) -> Double {
+        let row = laptop.max { $0.count < $1.count } ?? []
+        let gaps = Double(max(row.count - 1, 0))
+        let units = row.reduce(0.0) { $0 + $1.width }
+        let key = max((width - spacing * gaps) / max(units, 1), 1)
+        let rowCount = Double(max(laptop.count, 1))
+        return rowCount * key + spacing * max(rowCount - 1, 0)
+    }
+
     private static func letters(_ pairs: [(String, UInt16)]) -> [KeySpec] {
         pairs.map { KeySpec($0.0, $0.1) }
     }

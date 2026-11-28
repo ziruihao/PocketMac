@@ -92,6 +92,49 @@ final class TrackpadInterpreterTests: XCTestCase {
         ])
     }
 
+    func testThreeFingerSwipeUp() {
+        var pad = TrackpadInterpreter()
+        _ = pad.handle(contacts: [finger(1, 0, 40), finger(2, 20, 40), finger(3, 40, 40)], time: 0)
+        XCTAssertEqual(
+            pad.handle(contacts: [finger(1, 0, 0), finger(2, 20, 0), finger(3, 40, 0)], time: 0.1).events,
+            [.swipe(dx: 0, dy: -40, phase: .began)]
+        )
+    }
+
+    func testFourFingerPinchIn() {
+        var pad = TrackpadInterpreter()
+        _ = pad.handle(contacts: [
+            finger(1, 0, 0), finger(2, 120, 0), finger(3, 0, 120), finger(4, 120, 120),
+        ], time: 0)
+        let outcome = pad.handle(contacts: [
+            finger(1, 30, 30), finger(2, 90, 30), finger(3, 30, 90), finger(4, 90, 90),
+        ], time: 0.1)
+        guard case let .dockPinch(delta, phase) = outcome.events.first else {
+            return XCTFail("expected a dock pinch, got \(outcome.events)")
+        }
+        XCTAssertEqual(phase, .began)
+        XCTAssertLessThan(delta, 0, "pinch-in closes the span")
+        XCTAssertEqual(Double(delta), -60 * 2.squareRoot(), accuracy: 0.01)
+        XCTAssertEqual(pad.handle(contacts: [], time: 0.2).events, [
+            .dockPinch(delta: 0, phase: .ended),
+        ])
+    }
+
+    func testFourFingerSpreadIsPinchOut() {
+        var pad = TrackpadInterpreter()
+        _ = pad.handle(contacts: [
+            finger(1, 30, 30), finger(2, 90, 30), finger(3, 30, 90), finger(4, 90, 90),
+        ], time: 0)
+        let outcome = pad.handle(contacts: [
+            finger(1, 0, 0), finger(2, 120, 0), finger(3, 0, 120), finger(4, 120, 120),
+        ], time: 0.1)
+        guard case let .dockPinch(delta, phase) = outcome.events.first else {
+            return XCTFail("expected a dock pinch, got \(outcome.events)")
+        }
+        XCTAssertEqual(phase, .began)
+        XCTAssertGreaterThan(delta, 0)
+    }
+
     func testThreeFingerSwipe() {
         var pad = TrackpadInterpreter()
         _ = pad.handle(contacts: [finger(1, 0, 0), finger(2, 20, 0), finger(3, 40, 0)], time: 0)
@@ -127,6 +170,40 @@ final class TrackpadInterpreterTests: XCTestCase {
         XCTAssertEqual(pad.reset().events, [
             .mouseButton(.left, isDown: false, clickCount: 1),
         ])
+    }
+}
+
+final class DockSwipeTrackerTests: XCTestCase {
+    func testFingerRightIsNegativeSoTheDesktopFollows() {
+        var tracker = DockSwipeTracker()
+        let step = tracker.feed(dx: 40, dy: 0)
+        XCTAssertEqual(step?.axis, .horizontal)
+        XCTAssertEqual(step?.isFirst, true)
+        XCTAssertEqual(step?.delta ?? 0, -40 / DockSwipeTracker.horizontalTravel, accuracy: 1e-9)
+    }
+
+    func testFingerUpIsMissionControl() {
+        var tracker = DockSwipeTracker()
+        let step = tracker.feed(dx: 0, dy: -40)
+        XCTAssertEqual(step?.axis, .vertical)
+        XCTAssertEqual(step?.delta ?? 0, 40 / DockSwipeTracker.verticalTravel, accuracy: 1e-9)
+    }
+
+    func testAnUpwardSwipeIsNotLockedSideways() {
+        var tracker = DockSwipeTracker()
+        XCTAssertNil(tracker.feed(dx: 6, dy: -6))
+        let step = tracker.feed(dx: 2, dy: -30)
+        XCTAssertEqual(step?.axis, .vertical)
+        XCTAssertEqual(step?.isFirst, true)
+        XCTAssertEqual(step?.delta ?? 0, 36 / DockSwipeTracker.verticalTravel, accuracy: 1e-9)
+        let next = tracker.feed(dx: 1, dy: -18)
+        XCTAssertEqual(next?.isFirst, false)
+        XCTAssertEqual(next?.delta ?? 0, 18 / DockSwipeTracker.verticalTravel, accuracy: 1e-9)
+    }
+
+    func testPinchInStaysNegative() {
+        XCTAssertLessThan(DockSwipeTracker.pinch(separationChange: -60), 0)
+        XCTAssertEqual(DockSwipeTracker.pinch(separationChange: -60), -60 / DockSwipeTracker.pinchTravel, accuracy: 1e-9)
     }
 }
 

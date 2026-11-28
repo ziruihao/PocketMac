@@ -26,7 +26,7 @@ public struct TrackpadOutcome: Equatable {
 }
 
 /// Turns a stream of touch samples into the gestures a Mac trackpad produces:
-/// pointer motion, click, right-click, drag, scroll, pinch-zoom and swipe.
+/// pointer motion, click, right-click, drag, scroll, pinch-zoom, swipe and a four-finger pinch.
 /// The host posts those as the system's own events.
 public struct TrackpadInterpreter {
     public struct Configuration {
@@ -64,6 +64,8 @@ public struct TrackpadInterpreter {
         case scroll(lastCentroid: Finger)
         case pinch(lastDistance: Double)
         case swipe(lastCentroid: Finger, count: Int)
+        /// Four or more fingers changing span. macOS maps this pinch to Launchpad or Show Desktop.
+        case dockPinch(lastDistance: Double, count: Int)
         /// A finger lifted out of a gesture. Ignore the ones still down so
         /// they don't become a pointer jump.
         case ignoring
@@ -97,7 +99,7 @@ public struct TrackpadInterpreter {
                 return retarget(fingers, time: time)
             }
             return updatePending(start: start, origin: origin, fingers: fingers, time: time)
-        case .pointer, .drag, .scroll, .pinch, .swipe:
+        case .pointer, .drag, .scroll, .pinch, .swipe, .dockPinch:
             if fingers.count != fingerCount(mode) {
                 return retarget(fingers, time: time)
             }
@@ -121,6 +123,12 @@ public struct TrackpadInterpreter {
                 events.append(.magnify(magnification: Float(pinch), phase: .changed))
             }
             return TrackpadOutcome(events: events)
+        }
+        if count >= 4, let pinch = pinchDelta(from: origin, to: fingers), abs(pinch) >= configuration.pinchThreshold {
+            let span = separation(fingers)
+            let delta = span - separation(origin)
+            mode = .dockPinch(lastDistance: span, count: count)
+            return TrackpadOutcome(events: [.dockPinch(delta: Float(delta), phase: .began)])
         }
         if let from = centroid(origin), let to = centroid(fingers), distance(from, to) >= configuration.movementSlop {
             return commitMove(from: from, to: to, count: count, start: start, time: time)
@@ -203,6 +211,12 @@ public struct TrackpadInterpreter {
             mode = .swipe(lastCentroid: to, count: count)
             guard dx != 0 || dy != 0 else { return TrackpadOutcome(events: []) }
             return TrackpadOutcome(events: [swipe(dx, dy, .changed)])
+        case let .dockPinch(lastDistance, count):
+            let span = separation(fingers)
+            mode = .dockPinch(lastDistance: span, count: count)
+            let delta = span - lastDistance
+            guard delta != 0 else { return TrackpadOutcome(events: []) }
+            return TrackpadOutcome(events: [.dockPinch(delta: Float(delta), phase: .changed)])
         case .idle, .pending, .ignoring:
             return TrackpadOutcome(events: [])
         }
@@ -225,6 +239,8 @@ public struct TrackpadInterpreter {
             events = [.magnify(magnification: 0, phase: .ended)]
         case .swipe:
             events = [swipe(0, 0, .ended)]
+        case .dockPinch:
+            events = [.dockPinch(delta: 0, phase: .ended)]
         case .idle, .ignoring:
             events = []
         }
@@ -255,6 +271,7 @@ public struct TrackpadInterpreter {
         case .pointer, .drag: return 1
         case .scroll, .pinch: return 2
         case let .swipe(_, count): return count
+        case let .dockPinch(_, count): return count
         }
     }
 

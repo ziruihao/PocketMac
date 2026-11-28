@@ -42,6 +42,10 @@ public enum InputEvent: Equatable {
     /// Positive `dy` is toward the bottom of the phone. The host posts the
     /// system dock swipe (spaces, Mission Control, App Exposé).
     case swipe(dx: Float, dy: Float, phase: ScrollPhase)
+    /// Four-finger pinch, as a change in finger span in trackpad points.
+    /// Negative `delta` is pinch-in. The host posts it on the dock-swipe pinch
+    /// axis, and macOS maps that to Launchpad or Show Desktop.
+    case dockPinch(delta: Float, phase: ScrollPhase)
     /// macOS virtual key code (`kVK_*`), with the modifiers held at the time.
     case key(code: UInt16, isDown: Bool, modifiers: ModifierFlags)
     /// Literal text, injected as a Unicode string independent of keyboard layout.
@@ -51,13 +55,13 @@ public enum InputEvent: Equatable {
     /// gestures are superseded by the next event, so they are sent fire-and-forget.
     public var requiresReliableDelivery: Bool {
         switch self {
-        case .mouseMove, .mouseMoveAbsolute, .scroll, .magnify, .swipe: return false
+        case .mouseMove, .mouseMoveAbsolute, .scroll, .magnify, .swipe, .dockPinch: return false
         case .mouseButton, .key, .text: return true
         }
     }
 
     private enum Kind: UInt8 {
-        case mouseMove = 1, mouseMoveAbsolute, mouseButton, scroll, key, text, magnify, swipe
+        case mouseMove = 1, mouseMoveAbsolute, mouseButton, scroll, key, text, magnify, swipe, dockPinch
     }
 
     func encode(into writer: inout ByteWriter) {
@@ -88,6 +92,10 @@ public enum InputEvent: Equatable {
             writer.write(Kind.swipe.rawValue)
             writer.write(dx)
             writer.write(dy)
+            writer.write(phase.rawValue)
+        case let .dockPinch(delta, phase):
+            writer.write(Kind.dockPinch.rawValue)
+            writer.write(delta)
             writer.write(phase.rawValue)
         case let .key(code, isDown, modifiers):
             writer.write(Kind.key.rawValue)
@@ -125,6 +133,10 @@ public enum InputEvent: Equatable {
             let dy = try reader.readFloat()
             guard let phase = ScrollPhase(rawValue: try reader.readUInt8()) else { throw WireError.invalidValue }
             return .swipe(dx: dx, dy: dy, phase: phase)
+        case .dockPinch:
+            let delta = try reader.readFloat()
+            guard let phase = ScrollPhase(rawValue: try reader.readUInt8()) else { throw WireError.invalidValue }
+            return .dockPinch(delta: delta, phase: phase)
         case .key:
             return .key(
                 code: try reader.readUInt16(),

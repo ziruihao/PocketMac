@@ -35,6 +35,7 @@ final class MessageTests: XCTestCase {
             .scroll(dx: 0, dy: -40, phase: .changed),
             .magnify(magnification: 0.25, phase: .began),
             .swipe(dx: -12, dy: 0, phase: .ended),
+            .dockPinch(delta: -8, phase: .changed),
             .key(code: MacKeyCode.c, isDown: false, modifiers: [.command, .shift]),
             .text("héllo 👋"),
         ]
@@ -115,6 +116,7 @@ final class MessageTests: XCTestCase {
         XCTAssertFalse(InputEvent.scroll(dx: 0, dy: 1, phase: .changed).requiresReliableDelivery)
         XCTAssertFalse(InputEvent.magnify(magnification: 0.1, phase: .changed).requiresReliableDelivery)
         XCTAssertFalse(InputEvent.swipe(dx: 1, dy: 0, phase: .began).requiresReliableDelivery)
+        XCTAssertFalse(InputEvent.dockPinch(delta: -1, phase: .began).requiresReliableDelivery)
         XCTAssertTrue(InputEvent.mouseButton(.left, isDown: true, clickCount: 1).requiresReliableDelivery)
         XCTAssertTrue(InputEvent.key(code: 0, isDown: true, modifiers: []).requiresReliableDelivery)
         XCTAssertTrue(InputEvent.text("a").requiresReliableDelivery)

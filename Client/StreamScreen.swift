@@ -3,8 +3,9 @@ import PocketMacProtocol
 import SwiftUI
 import UIKit
 
-/// Portrait = laptop mode (desktop on top, a full trackpad below). The trackpad
-/// becomes the keyboard while a text field is focused on the Mac.
+/// Portrait = laptop mode (desktop on top, a full trackpad below). While a text
+/// field is focused on the Mac, the keyboard sits in that area at its normal
+/// height with a trackpad strip along the bottom.
 /// Landscape = plain desktop view where the whole screen is a trackpad, not laptop mode.
 /// Orientation is inferred from the available size rather than a posture API,
 /// so this also works if a hinge/posture API replaces the trigger later.
@@ -57,8 +58,9 @@ struct StreamScreen: View {
 }
 
 /// Bottom half in laptop mode. A trackpad fills it until the Mac focuses a text
-/// field, then the keyboard replaces it. Trackpad on the keyboard shows the
-/// surface again so the pointer can move focus; the next focus change decides.
+/// field. The keyboard then keeps a normal aspect ratio, and the space under it
+/// is a trackpad strip with the same gestures. Trackpad on the keyboard shows
+/// the full surface again so the pointer can move focus; the next focus change decides.
 private struct LaptopDeck: View {
     @ObservedObject var session: ClientSession
     @State private var trackpadOverride = false
@@ -66,8 +68,15 @@ private struct LaptopDeck: View {
     private var showKeyboard: Bool { session.textInputFocused && !trackpadOverride }
 
     var body: some View {
-        Group {
+        GeometryReader { geo in
             if showKeyboard {
+                let barHeight: CGFloat = 32
+                let minStrip: CGFloat = 56
+                let natural = CGFloat(KeyboardLayout.naturalHeight(
+                    width: Double(max(geo.size.width - 8, 1)),
+                    spacing: 4
+                ))
+                let keyboardHeight = min(natural, max(geo.size.height - barHeight - minStrip, 1))
                 VStack(spacing: 0) {
                     HStack {
                         Text("Typing")
@@ -79,11 +88,18 @@ private struct LaptopDeck: View {
                     }
                     .font(.system(size: 13, weight: .semibold))
                     .padding(.horizontal, 12)
-                    .padding(.top, 8)
-                    .padding(.bottom, 4)
+                    .frame(height: barHeight)
                     KeyboardView(send: session.send)
                         .padding(.horizontal, 4)
-                        .padding(.bottom, 6)
+                        .frame(height: keyboardHeight)
+                    TrackpadView(onEvent: session.send)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(Color(white: 0.13))
+                        .overlay(alignment: .top) {
+                            Rectangle()
+                                .fill(Color.white.opacity(0.14))
+                                .frame(height: 1)
+                        }
                 }
             } else {
                 TrackpadView(onEvent: session.send)
