@@ -4,9 +4,9 @@ import Foundation
 public enum DockSwipeAxis: Int, Equatable {
     /// Spaces. Progress is negative when the fingers move right, so the desktop follows them.
     case horizontal = 1
-    /// Mission Control when progress is positive (fingers moving up), App Exposé when negative.
+    /// Fingers moving up produce negative progress. That sign is Mission Control on this Mac; positive is App Exposé.
     case vertical = 2
-    /// Four-finger pinch. Negative progress is pinch-in, which macOS maps to Launchpad or Show Desktop.
+    /// Fingers closing produce positive progress, matching pinch-in on this Mac.
     case pinch = 3
 }
 
@@ -69,17 +69,20 @@ public struct DockSwipeTracker {
         let travel = axis == .horizontal ? Self.horizontalTravel : Self.verticalTravel
         if !posted {
             posted = true
-            let signed = axis == .horizontal ? -accumulatedX : -accumulatedY
+            // Horizontal stays mirrored. Vertical is the opposite sign: finger-up
+            // was opening App Exposé, and this Mac wants that direction negated.
+            let signed = axis == .horizontal ? -accumulatedX : accumulatedY
             return DockSwipeStep(axis: axis, delta: signed / travel, isFirst: true)
         }
-        let sample = axis == .horizontal ? -dx : -dy
+        let sample = axis == .horizontal ? -dx : dy
         guard sample != 0 else { return nil }
         return DockSwipeStep(axis: axis, delta: sample / travel, isFirst: false)
     }
 
-    /// Pinch-in (`separationChange` negative, fingers closing) stays negative.
+    /// Pinch-in (`separationChange` negative, fingers closing) is posted positive.
+    /// The raw span change was opening the opposite of a Mac pinch-in.
     public static func pinch(separationChange: Double) -> Double {
         guard separationChange.isFinite else { return 0 }
-        return separationChange / pinchTravel
+        return -separationChange / pinchTravel
     }
 }

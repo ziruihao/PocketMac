@@ -133,7 +133,7 @@ Usage:
 
 - **Portrait (laptop mode)**: the top half is the desktop and the bottom half is one full trackpad. When a text field is focused on the Mac, the keyboard appears at its normal height and a trackpad strip stays along the bottom; the whole area returns to one trackpad when focus leaves. **Trackpad** on the keyboard shows the full trackpad while the field stays focused, so the pointer can move focus.
 - **Landscape**: the full-screen desktop, and the whole screen acts as a trackpad. Landscape is not laptop mode, so the keyboard does not replace it.
-- **Trackpad**: the same gestures a Mac trackpad produces, posted to the Mac as its own events. One finger moves the pointer, tap to click, tap twice quickly to double-click, press-and-hold then drag to click-drag, two-finger tap to right-click, two-finger drag to scroll (apps track a page swipe from that horizontal scroll), pinch to zoom, a three-finger swipe for spaces (left and right follow the fingers), Mission Control (three fingers up) and App Exposé (three fingers down), and a four-finger pinch for whichever of Launchpad or Show Desktop macOS maps that pinch to.
+- **Trackpad**: the same gestures a Mac trackpad produces, posted to the Mac as its own events. One finger moves the pointer, tap to click, tap twice quickly to double-click, press-and-hold then drag to click-drag, two-finger tap to right-click, two-finger drag to scroll (apps track a page swipe from that horizontal scroll), pinch to zoom, a three-finger swipe for spaces (left and right follow the fingers), Mission Control (three fingers up) and App Exposé (three fingers down), and a four- or five-finger pinch for whichever of Launchpad or Show Desktop macOS maps that pinch to.
 - **Keyboard**: each key registers on first contact, and several fingers can be down at once. Character keys show an iOS-style popup preview; other keys highlight and shrink slightly. Every press gives a light haptic. Modifier keys latch. Tap ⌘ then C to send ⌘C; the modifier releases after the next key. Tap a latched modifier again to cancel it. Caps lock toggles. The key codes assume a US (ANSI) keyboard layout on the Mac.
 - **Stats and Disconnect**: the ⋯ button in the corner of the desktop shows fps, bitrate, RTT, lost frames and the connection path, and has a Disconnect button.
 
@@ -248,5 +248,5 @@ These are tracked in the PRD:
 
 - A hinge or fold posture API (laptop mode turns on whenever the window is taller than it is wide)
 - Momentum scrolling beyond what macOS adds after a scroll ends, key repeat, the system (non-Mac) keyboard and non-US layouts
-- Three-finger swipes and the four-finger pinch are posted as the system dock-swipe event (horizontal, vertical, and pinch axes). That private event layout is the one macOS 26 still accepts; a later macOS may ignore it
+- Three-finger swipes and the four- and five-finger pinch are posted as the system dock-swipe event (horizontal, vertical, and pinch axes). That private event layout is the one macOS 26 still accepts; a later macOS may ignore it
 - Notarization and a Developer ID release pipeline

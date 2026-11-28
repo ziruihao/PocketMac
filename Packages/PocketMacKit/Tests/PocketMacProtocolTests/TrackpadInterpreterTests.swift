@@ -186,7 +186,7 @@ final class DockSwipeTrackerTests: XCTestCase {
         var tracker = DockSwipeTracker()
         let step = tracker.feed(dx: 0, dy: -40)
         XCTAssertEqual(step?.axis, .vertical)
-        XCTAssertEqual(step?.delta ?? 0, 40 / DockSwipeTracker.verticalTravel, accuracy: 1e-9)
+        XCTAssertEqual(step?.delta ?? 0, -40 / DockSwipeTracker.verticalTravel, accuracy: 1e-9)
     }
 
     func testAnUpwardSwipeIsNotLockedSideways() {
@@ -195,15 +195,15 @@ final class DockSwipeTrackerTests: XCTestCase {
         let step = tracker.feed(dx: 2, dy: -30)
         XCTAssertEqual(step?.axis, .vertical)
         XCTAssertEqual(step?.isFirst, true)
-        XCTAssertEqual(step?.delta ?? 0, 36 / DockSwipeTracker.verticalTravel, accuracy: 1e-9)
+        XCTAssertEqual(step?.delta ?? 0, -36 / DockSwipeTracker.verticalTravel, accuracy: 1e-9)
         let next = tracker.feed(dx: 1, dy: -18)
         XCTAssertEqual(next?.isFirst, false)
-        XCTAssertEqual(next?.delta ?? 0, 18 / DockSwipeTracker.verticalTravel, accuracy: 1e-9)
+        XCTAssertEqual(next?.delta ?? 0, -18 / DockSwipeTracker.verticalTravel, accuracy: 1e-9)
     }
 
-    func testPinchInStaysNegative() {
-        XCTAssertLessThan(DockSwipeTracker.pinch(separationChange: -60), 0)
-        XCTAssertEqual(DockSwipeTracker.pinch(separationChange: -60), -60 / DockSwipeTracker.pinchTravel, accuracy: 1e-9)
+    func testPinchInIsPositive() {
+        XCTAssertGreaterThan(DockSwipeTracker.pinch(separationChange: -60), 0)
+        XCTAssertEqual(DockSwipeTracker.pinch(separationChange: -60), 60 / DockSwipeTracker.pinchTravel, accuracy: 1e-9)
     }
 }
 
