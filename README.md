@@ -10,8 +10,8 @@ By default the Mac gives the phone its own virtual display sized to the phone's 
 
 ```
 project.yml                        XcodeGen spec for both apps (generates PocketMac.xcodeproj)
-Config/PocketMac.xcconfig          CloudKit container, TURN Worker host/token, push environment
-Config/Local.xcconfig.example      Template for your git-ignored personal settings
+Config/PocketMac.xcconfig          Shared defaults: CloudKit container and push environment. Includes Local.xcconfig last
+Config/Local.xcconfig.example      Template for the git-ignored team ID, TURN host, and app token
 Packages/PocketMacKit/             Shared Swift package
   Sources/PocketMacProtocol/       Wire protocol, framing, reliable input, HEVC helpers, keyboard layout
   Sources/PocketMacCrypto/         Noise_KK_25519_ChaChaPoly_SHA256 handshake, encrypted datagrams, device keys
@@ -50,7 +50,7 @@ Edit `Config/Local.xcconfig`:
 - `POCKETMAC_TURN_WORKER_HOST` and `POCKETMAC_TURN_APP_TOKEN`: fill in after step 3. Leave them empty to run without a relay.
 - If the bundle IDs `com.ziruihao.PocketMac.host` / `.client` or the container `iCloud.com.ziruihao.pocketmac` are taken in your account, change `PRODUCT_BUNDLE_IDENTIFIER` in `project.yml` and set `POCKETMAC_CLOUDKIT_CONTAINER` in `Local.xcconfig`. Container IDs must start with `iCloud.`.
 
-`Local.xcconfig` is git-ignored, so the TURN app token stays out of the repo.
+`Local.xcconfig` is git-ignored, so the TURN app token stays out of the repo. Put `DEVELOPMENT_TEAM`, `POCKETMAC_TURN_WORKER_HOST`, and `POCKETMAC_TURN_APP_TOKEN` only in that file. Leave the TURN host and app token empty in `Config/PocketMac.xcconfig`. It keeps the shared CloudKit container and push environment, and its `#include? "Local.xcconfig"` stays last so the git-ignored file overrides those empty defaults.
 
 ### 2. CloudKit container, iCloud and push capabilities
 
