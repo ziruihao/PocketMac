@@ -31,6 +31,14 @@ final class KeyboardGeometryTests: XCTestCase {
         XCTAssertNotNil(geometry.key(atX: a.midX, y: a.y - 1))
     }
 
+    func testSwipeUpOnAKeyDismissesTheKeyboard() {
+        XCTAssertTrue(KeyboardDismissGesture.isSwipeUp(dx: 0, dy: -40))
+        XCTAssertTrue(KeyboardDismissGesture.isSwipeUp(dx: 20, dy: -40))
+        XCTAssertFalse(KeyboardDismissGesture.isSwipeUp(dx: 0, dy: -20))
+        XCTAssertFalse(KeyboardDismissGesture.isSwipeUp(dx: 50, dy: -40))
+        XCTAssertFalse(KeyboardDismissGesture.isSwipeUp(dx: 0, dy: 40))
+    }
+
     func testNaturalHeightKeepsKeysRoughlySquare() {
         let width = 382.0
         let spacing = 4.0

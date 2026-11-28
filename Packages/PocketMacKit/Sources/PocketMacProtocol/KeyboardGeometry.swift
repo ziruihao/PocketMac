@@ -72,3 +72,14 @@ public struct KeyboardGeometry {
         return rows[rowIndex][column]
     }
 }
+
+/// A key press that then moves up dismisses the on-screen keyboard.
+/// `dy` grows toward the bottom of the phone.
+public enum KeyboardDismissGesture {
+    /// Upward travel, in points, before a press becomes a dismiss.
+    public static let minimumUpwardTravel = 36.0
+
+    public static func isSwipeUp(dx: Double, dy: Double) -> Bool {
+        dy <= -minimumUpwardTravel && abs(dy) > abs(dx)
+    }
+}

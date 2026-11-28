@@ -7,15 +7,18 @@ import UIKit
 /// Caps lock toggles. Key codes assume an ANSI (US) layout on the Mac.
 struct KeyboardView: UIViewRepresentable {
     let send: (InputEvent) -> Void
+    var onSwipeUp: () -> Void = {}
 
     func makeUIView(context: Context) -> KeyboardSurfaceView {
         let view = KeyboardSurfaceView()
         view.onEvent = send
+        view.onSwipeUp = onSwipeUp
         return view
     }
 
     func updateUIView(_ view: KeyboardSurfaceView, context: Context) {
         view.onEvent = send
+        view.onSwipeUp = onSwipeUp
     }
 
     static func dismantleUIView(_ uiView: KeyboardSurfaceView, coordinator: ()) {
@@ -36,6 +39,9 @@ final class KeyboardSurfaceView: UIView {
     private var popups: [String: KeyPopupView] = [:]
     private var geometry: KeyboardGeometry?
     private var pressedKeyByTouch: [UITouch: String] = [:]
+    private var originByTouch: [UITouch: CGPoint] = [:]
+    private var didSwipeUp = false
+    var onSwipeUp: (() -> Void)?
     private var latched: ModifierFlags = []
     private var capsLock = false
     private let haptics = UIImpactFeedbackGenerator(style: .light)
@@ -81,6 +87,7 @@ final class KeyboardSurfaceView: UIView {
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         for touch in touches {
             let point = touch.location(in: self)
+            originByTouch[touch] = point
             guard let key = geometry?.key(atX: Double(point.x), y: Double(point.y)) else { continue }
             // Fast double letters can land before the previous touch on the same key lifts.
             if let previous = pressedKeyByTouch.first(where: { $0.value == key.id })?.key {
@@ -93,14 +100,30 @@ final class KeyboardSurfaceView: UIView {
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
         // A key stays bound to the touch that pressed it, like a physical key.
+        guard !didSwipeUp else { return }
+        for touch in touches {
+            guard let origin = originByTouch[touch] else { continue }
+            let point = touch.location(in: self)
+            let dx = Double(point.x - origin.x)
+            let dy = Double(point.y - origin.y)
+            guard KeyboardDismissGesture.isSwipeUp(dx: dx, dy: dy) else { continue }
+            didSwipeUp = true
+            endInteraction()
+            onSwipeUp?()
+            return
+        }
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
-        touches.forEach(release(touch:))
+        touches.forEach { originByTouch[$0] = nil }
+        if !didSwipeUp { touches.forEach(release(touch:)) }
+        if originByTouch.isEmpty { didSwipeUp = false }
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
-        touches.forEach(release(touch:))
+        touches.forEach { originByTouch[$0] = nil }
+        if !didSwipeUp { touches.forEach(release(touch:)) }
+        if originByTouch.isEmpty { didSwipeUp = false }
     }
 
     override func willMove(toWindow newWindow: UIWindow?) {

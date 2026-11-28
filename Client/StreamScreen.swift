@@ -59,8 +59,9 @@ struct StreamScreen: View {
 
 /// Bottom half in laptop mode. A trackpad fills it until the Mac focuses a text
 /// field. The keyboard then keeps a normal aspect ratio, and the space under it
-/// is a trackpad strip with the same gestures. Trackpad on the keyboard shows
-/// the full surface again so the pointer can move focus; the next focus change decides.
+/// is a trackpad strip with the same gestures. A press that swipes up, or
+/// Trackpad, shows the full surface again while the field stays focused.
+/// The keyboard returns on the next focus change.
 private struct LaptopDeck: View {
     @ObservedObject var session: ClientSession
     @State private var trackpadOverride = false
@@ -89,7 +90,7 @@ private struct LaptopDeck: View {
                     .font(.system(size: 13, weight: .semibold))
                     .padding(.horizontal, 12)
                     .frame(height: barHeight)
-                    KeyboardView(send: session.send)
+                    KeyboardView(send: session.send, onSwipeUp: { trackpadOverride = true })
                         .padding(.horizontal, 4)
                         .frame(height: keyboardHeight)
                     TrackpadView(onEvent: session.send)
