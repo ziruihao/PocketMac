@@ -23,6 +23,11 @@ final class MessageTests: XCTestCase {
         try roundTrip(.pong(timestampMicros: 1))
         try roundTrip(.report(ClientReport(framesReceived: 60, framesDropped: 2, roundTripMicros: 12_000)))
         try roundTrip(.bye)
+        try roundTrip(.textInputFocus(focused: true, generation: 4))
+        let current = Message.textInputFocus(focused: true, generation: 5, tools: true, canClear: true)
+        try roundTrip(current)
+        XCTAssertEqual(try Message.decode(current.encode().dropLast(2)), .textInputFocus(focused: true, generation: 5))
+        try roundTrip(.textInputFocus(focused: false, generation: 0))
     }
 
     func testAllInputEventsRoundTrip() throws {
@@ -31,8 +36,16 @@ final class MessageTests: XCTestCase {
             .mouseMoveAbsolute(x: 0.5, y: 1),
             .mouseButton(.right, isDown: true, clickCount: 2),
             .scroll(dx: 0, dy: -40, phase: .changed),
+            .scroll(dx: 5, dy: -24, phase: .momentumBegan),
+            .scroll(dx: 2, dy: -12, phase: .momentumChanged),
+            .scroll(dx: 0, dy: 0, phase: .momentumEnded),
+            .magnify(magnification: 0.25, phase: .began),
+            .swipe(dx: -12, dy: 0, phase: .ended),
+            .dockPinch(delta: -8, phase: .changed),
             .key(code: MacKeyCode.c, isDown: false, modifiers: [.command, .shift]),
             .text("héllo 👋"),
+            .dictation("Hello!", generation: 15, first: true, submit: false),
+            .clearRecentText(generation: 15),
         ]
         for event in events {
             try roundTrip(.input(InputEnvelope(delivery: .unreliable, event: event)))
@@ -109,6 +122,9 @@ final class MessageTests: XCTestCase {
     func testReliabilityClassification() {
         XCTAssertFalse(InputEvent.mouseMove(dx: 1, dy: 1).requiresReliableDelivery)
         XCTAssertFalse(InputEvent.scroll(dx: 0, dy: 1, phase: .changed).requiresReliableDelivery)
+        XCTAssertFalse(InputEvent.magnify(magnification: 0.1, phase: .changed).requiresReliableDelivery)
+        XCTAssertFalse(InputEvent.swipe(dx: 1, dy: 0, phase: .began).requiresReliableDelivery)
+        XCTAssertFalse(InputEvent.dockPinch(delta: -1, phase: .began).requiresReliableDelivery)
         XCTAssertTrue(InputEvent.mouseButton(.left, isDown: true, clickCount: 1).requiresReliableDelivery)
         XCTAssertTrue(InputEvent.key(code: 0, isDown: true, modifiers: []).requiresReliableDelivery)
         XCTAssertTrue(InputEvent.text("a").requiresReliableDelivery)

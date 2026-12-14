@@ -119,6 +119,7 @@ You can run the Worker's tests with `cd worker && npm test`.
    - **Accessibility**: click *Grant…* and enable PocketMac in System Settings > Privacy & Security > Accessibility. Without it macOS silently drops injected mouse and keyboard events.
 3. The **iCloud** section should show "Ready" and this Mac's key code (for example `3F2A-91C0-7B4E`). If it says the entitlement is missing or iCloud is unavailable, recheck setup step 2 and that the Mac is signed in to iCloud.
 4. While a phone is connected, the Mac has an extra display named **PocketMac** sized to the phone. It starts as an empty desktop: drag windows onto it (it appears in System Settings > Displays like any monitor), or turn on **Mirror main display** in the menu to stream your main screen instead. The switch takes effect immediately.
+5. While connected in virtual display mode, use **Display → Resolution** in the Mac menu. Move left for larger text or right for more space. Releasing the slider switches modes without disconnecting. PocketMac remembers the choice separately for each viewport size.
 
 Debug builds are re-signed on each build, and macOS can treat each build as a new app. If permissions seem granted but stop working after a rebuild, remove PocketMac from both lists in System Settings and grant again. Running from a stable location (Product > Archive, or copying the built `.app` to `/Applications`) avoids this.
 
@@ -127,15 +128,17 @@ Debug builds are re-signed on each build, and macOS can treat each build as a ne
 1. Plug in the iPhone (or pair it wirelessly), enable Developer Mode on it (Settings > Privacy & Security > Developer Mode), select the **PocketMacClient** scheme and the phone, then Run.
 2. Allow **Local Network** access when iOS asks. Direct connections on the same Wi-Fi use it.
 3. Your Mac appears under **Your Macs** within a few seconds (pull to refresh). The Mac's menu lists the phone under **Paired iPhones**. Compare the key codes on both devices to confirm the pairing.
-4. Tap the Mac to connect. The phone gathers network candidates, sends an offer through iCloud, waits for the Mac's answer, then runs connectivity checks and the encrypted handshake. The stream's ⋯ overlay shows whether the path is direct or relayed.
+4. Tap the Mac to connect. The phone gathers network candidates, sends an offer through iCloud, waits for the Mac's answer, then runs connectivity checks and the encrypted handshake.
 
 Usage:
 
-- **Portrait (laptop mode)**: the top half is the desktop and the bottom half is the keyboard plus trackpad.
-- **Landscape**: the full-screen desktop, and the whole screen acts as a trackpad.
-- **Trackpad**: one finger moves the pointer, tap to click, tap twice quickly to double-click, two-finger tap to right-click, two-finger drag to scroll, and press-and-hold then drag to click-drag.
-- **Keyboard**: each key registers on first contact, and several fingers can be down at once. Character keys show an iOS-style popup preview; other keys highlight and shrink slightly. Every press gives a light haptic. Modifier keys latch. Tap ⌘ then C to send ⌘C; the modifier releases after the next key. Tap a latched modifier again to cancel it. Caps lock toggles. The key codes assume a US (ANSI) keyboard layout on the Mac.
-- **Stats and Disconnect**: the ⋯ button in the corner of the desktop shows fps, bitrate, RTT, lost frames and the connection path, and has a Disconnect button.
+- **Portrait (laptop mode)** keeps the desktop above the trackpad. With a matching Mac host, focusing a supported, non-password text field slides in dictation controls on the right. Tap the keyboard icon to type manually at any time. Tap the desktop preview to dismiss the keyboard without clicking the Mac.
+- **Dictation** uses Apple Speech on the iPhone and requires microphone and Speech Recognition permissions. Tap the mic to start, then Stop to insert the transcript or Return to insert it and press Enter. Recording ends automatically after 50 seconds. Only the finished text goes to the Mac. If on-device recognition is unavailable for your language, use the keyboard.
+- **Clear** cancels a recording in progress. After insertion it removes the latest dictation or contiguous text typed from the phone, provided the Mac app supports Accessibility text editing and the field, caret and text still match. Return on its own sends Enter. The Copy and Paste buttons below these controls use the Mac clipboard.
+- **Landscape**: the full-screen desktop, and the whole screen acts as a trackpad. Landscape is not laptop mode, so the keyboard does not replace it.
+- **Trackpad**: the same gestures a Mac trackpad produces, posted to the Mac as its own events. One finger moves the pointer, tap to click, tap twice quickly to double-click, press-and-hold then drag to click-drag, two-finger tap to right-click, two-finger drag to scroll (flick to coast, touch again to stop, and scroll horizontally for page swipes in supported apps), pinch to zoom, a three-finger swipe for spaces (left and right follow the fingers), Mission Control (three fingers up) and App Exposé (three fingers down), and a four- or five-finger pinch for whichever of Launchpad or Show Desktop macOS maps that pinch to.
+- **Keyboard**: iOS sends committed text to the Mac, with autocorrection and automatic capitalization off. Tap ⌘, ⌥ or ⌃ above the keyboard to latch a modifier for the next key. Tap it again to cancel. Shortcuts use the US Mac layout. Copy and Paste send ⌘C and ⌘V to the active Mac app and clear any latched modifiers. Both use the Mac clipboard. Tab, Esc and keyboard dismissal are also available.
+- **Disconnect**: tap the power icon at the top left of the trackpad to return to Your Macs. If typing, dismiss the keyboard first. The Mac host stays running.
 
 To unpair a device, swipe it away under **Your Macs** on the phone or click **Forget** next to it in the Mac's menu. It deletes the device's record from your iCloud database. A device re-registers the next time its app launches.
 
@@ -203,10 +206,10 @@ The wire protocol (`PocketMacProtocol`) uses big-endian binary messages, each st
 - **Handshake**: the client sends `hello` (its screen size, device name and viewport) every 500 ms until the host replies with `helloAck`, which carries the stream size and the viewport revision it applied. A new connection takes over the session. The wire version is 2; version 1 builds cannot talk to it.
 - **Viewport**: the area of the phone that shows the desktop, in points plus the screen scale: the top half in laptop mode, the whole screen in landscape. When it changes (rotation), the client sends a `viewport` message with a new revision and resends it every 300 ms until a `helloAck` echoes that revision.
 - **Video**: each encoded frame is a 4-byte length-prefixed HEVC access unit. Keyframes carry VPS, SPS and PPS in front of the slices, so the client can rebuild its decoder from any keyframe. Frames are split into fragments of at most 1,160 bytes. Frame IDs are contiguous, so any gap means loss. After a loss the client drops delta frames and sends `keyframeRequest` (throttled to one every 200 ms). The host then re-encodes the last captured frame as a keyframe. That re-encode matters because ScreenCaptureKit sends no new frames while the screen is static. Incomplete frames time out after 150 ms for the same reason.
-- **Input**: pointer moves and scrolls are sent once (fire-and-forget). Clicks, keys and text go through a small reliable, ordered channel: sequence numbers, a cumulative `inputAck` from the host, and retransmission every 40 ms. The host holds back anything that arrives after a gap, so a key-up can never overtake its key-down and leave a key stuck.
+- **Input**: pointer moves, scrolls, pinches and swipes are sent once (fire-and-forget). Clicks, keys and text go through a small reliable, ordered channel: sequence numbers, a cumulative `inputAck` from the host, and retransmission every 40 ms. The host holds back anything that arrives after a gap, so a key-up can never overtake its key-down and leave a key stuck. The host watches the Accessibility focused element and sends `textInputFocus` (a bool plus a generation that changes with the element) when it is a text field, and again about once a second so a lost datagram recovers.
 - **Adaptive bitrate**: the client sends a `report` every second (frames received, frames dropped, RTT). The host adjusts with AIMD: it multiplies the bitrate by 0.75 when loss is above 2%, and by 1.1 after 3 clean reports, within a 2–30 Mbps range. The stream starts at 12 Mbps.
 - **Liveness**: the client pings every second. Either side drops the session after 5 seconds of silence.
-- **Virtual display** (default): on connect the host creates a display with the private `CGVirtualDisplay` API (`Host/PMVirtualDisplay.m`). Its size is the viewport at the phone's native pixels, capped at 2880 px on the long edge, as a HiDPI (2x) mode. For example, an iPhone 16 Pro in laptop mode gets 1206×1310 px, which is 603×655 pt. ScreenCaptureKit captures that display, the pointer is confined to it, and it is removed when the client disconnects. Rotating resizes the display in place after a 150 ms settle delay. If the private classes are missing or macOS refuses the display, the host mirrors the main display for that session and shows why in the menu.
+- **Virtual display** (default): on connect the host creates a display with the private `CGVirtualDisplay` API (`Host/PMVirtualDisplay.m`). The video size follows the viewport at the phone's native pixels, capped at 2880 px on the long edge. macOS can offer several logical resolutions for that same video size. The slider lists modes that match the viewport aspect ratio and marks HiDPI modes. ScreenCaptureKit captures that display, the pointer is confined to it, and it is removed when the client disconnects. Rotating resizes the display in place after a 150 ms settle delay. If the private classes are missing or macOS refuses the display, the host mirrors the main display for that session and shows why in the menu.
 - **Mirror main display** (menu toggle): the host captures the main display at native pixel resolution, scaled down so the long edge fits within both 1920 px and the phone's long edge. The phone letterboxes it.
 
 ## What has and hasn't been verified
@@ -230,7 +233,7 @@ Things most likely to need attention on first run:
 - **Push delivery**: if offers take up to 10 seconds to reach the Mac, silent pushes aren't arriving and the poll is picking them up. Check that push is enabled on the host App ID.
 - **Keyframe bursts**: a large keyframe is sent as a burst of about 100+ UDP packets with no pacing. On weak Wi-Fi, or through a relay, this can cause loss and then a loop of keyframe requests. If the socket reports `ENOBUFS`, or the stream keeps re-keyframing, lower `maxStreamDimension` or `initialBitrate` in `HostSession.Configuration`.
 - **HEVC low-latency rate control** (`kVTVideoEncoderSpecification_EnableLowLatencyRateControl`) may be rejected on some macOS and Apple-silicon combinations. The encoder falls back to a normal hardware session and logs a warning.
-- **Pointer feel**: tune `TrackpadSurfaceView.pointerScale` and `PointerAcceleration`.
+- **Pointer feel**: tune `TrackpadInterpreter.Configuration` (`pointerScale`, `scrollGain`, `movementSlop`) and `PointerAcceleration`.
 - **Injected modifier keys** are posted as `flagsChanged` events. Some apps may need tweaks for held-modifier shortcuts, such as holding ⌘ for the ⌘-Tab switcher.
 
 ## Known limits
@@ -247,5 +250,6 @@ Things most likely to need attention on first run:
 These are tracked in the PRD:
 
 - A hinge or fold posture API (laptop mode turns on whenever the window is taller than it is wide)
-- Momentum scrolling, pinch-zoom, three-finger gestures, key repeat, the system (non-Mac) keyboard and non-US layouts
+- Key repeat and non-US layouts for the custom Mac keyboard
+- Three-finger swipes and the four- and five-finger pinch are posted as the system dock-swipe event (horizontal, vertical, and pinch axes). That private event layout is the one macOS 26 still accepts; a later macOS may ignore it
 - Notarization and a Developer ID release pipeline

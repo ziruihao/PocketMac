@@ -31,6 +31,24 @@ final class KeyboardGeometryTests: XCTestCase {
         XCTAssertNotNil(geometry.key(atX: a.midX, y: a.y - 1))
     }
 
+    func testSwipeUpOnAKeyDismissesTheKeyboard() {
+        XCTAssertTrue(KeyboardDismissGesture.isSwipeUp(dx: 0, dy: -40))
+        XCTAssertTrue(KeyboardDismissGesture.isSwipeUp(dx: 20, dy: -40))
+        XCTAssertFalse(KeyboardDismissGesture.isSwipeUp(dx: 0, dy: -20))
+        XCTAssertFalse(KeyboardDismissGesture.isSwipeUp(dx: 50, dy: -40))
+        XCTAssertFalse(KeyboardDismissGesture.isSwipeUp(dx: 0, dy: 40))
+    }
+
+    func testNaturalHeightKeepsKeysRoughlySquare() {
+        let width = 382.0
+        let spacing = 4.0
+        let height = KeyboardLayout.naturalHeight(width: width, spacing: spacing)
+        let geometry = KeyboardGeometry(width: width, height: height, spacing: spacing)
+        let letter = geometry.frame(forKeyID: "a")!
+        XCTAssertEqual(letter.height, letter.width, accuracy: 0.5)
+        XCTAssertLessThan(height, width * 0.5)
+    }
+
     func testEdgesClampAndFarOutsideMisses() {
         XCTAssertEqual(geometry.key(atX: -2, y: 1)?.id, "esc")
         XCTAssertEqual(geometry.key(atX: 384, y: 239)?.id, "right")

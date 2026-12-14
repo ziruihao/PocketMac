@@ -54,6 +54,10 @@ public final class CloudDirectory: SignalingTransport, PeerDirectory, @unchecked
     private let lock = NSLock()
     private var handlers: [UUID: (SignalEnvelope) -> Void] = [:]
     private var devicesByID: [String: PeerDevice] = [:]
+    // A change token is only valid alongside the device snapshot it describes.
+    // Both are in memory: every new directory starts with a full zone fetch.
+    // Only the serialized fetchChangesNow loop reads or advances this cursor.
+    private var changeToken: CKServerChangeToken?
     private var deliveredSignals: Set<String> = []
     private var status: Status = .starting
     private var fetching = false
@@ -274,12 +278,11 @@ public final class CloudDirectory: SignalingTransport, PeerDirectory, @unchecked
         if Date().timeIntervalSince(locked({ lastPublished })) > Self.republishInterval {
             try? await publishSelf()
         }
-        var token = loadToken()
         var expired: [CKRecord.ID] = []
         do {
             var moreComing = true
             while moreComing {
-                let changes = try await database.recordZoneChanges(inZoneWith: zoneID, since: token)
+                let changes = try await database.recordZoneChanges(inZoneWith: zoneID, since: changeToken)
                 for (_, result) in changes.modificationResultsByID {
                     if case let .success(modification) = result {
                         process(modification.record, expired: &expired)
@@ -289,15 +292,14 @@ public final class CloudDirectory: SignalingTransport, PeerDirectory, @unchecked
                     locked { devicesByID = devicesByID.filter { deviceRecordID($0.key) != deletion.recordID } }
                     notifyDevices()
                 }
-                token = changes.changeToken
-                saveToken(token)
+                changeToken = changes.changeToken
                 moreComing = changes.moreComing
             }
         } catch let error as CKError where error.code == .changeTokenExpired {
-            saveToken(nil)
+            changeToken = nil
             locked { fetchAgain = true }
         } catch let error as CKError where error.code == .zoneNotFound || error.code == .userDeletedZone {
-            saveToken(nil)
+            changeToken = nil
             try? await ensureZone()
             try? await publishSelf()
         } catch {
@@ -352,21 +354,6 @@ public final class CloudDirectory: SignalingTransport, PeerDirectory, @unchecked
 
     private func deviceRecordID(_ id: String) -> CKRecord.ID {
         CKRecord.ID(recordName: "device-\(id)", zoneID: zoneID)
-    }
-
-    private var tokenKey: String { "PocketMac.zoneChangeToken.\(container.containerIdentifier ?? "")" }
-
-    private func loadToken() -> CKServerChangeToken? {
-        guard let data = defaults.data(forKey: tokenKey) else { return nil }
-        return try? NSKeyedUnarchiver.unarchivedObject(ofClass: CKServerChangeToken.self, from: data)
-    }
-
-    private func saveToken(_ token: CKServerChangeToken?) {
-        if let token, let data = try? NSKeyedArchiver.archivedData(withRootObject: token, requiringSecureCoding: true) {
-            defaults.set(data, forKey: tokenKey)
-        } else {
-            defaults.removeObject(forKey: tokenKey)
-        }
     }
 
     private func setStatus(_ newStatus: Status) {

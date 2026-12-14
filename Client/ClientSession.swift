@@ -20,9 +20,13 @@ final class ClientSession: ObservableObject {
     @Published private(set) var state: State = .idle
     @Published private(set) var hostName = ""
     @Published private(set) var streamSize = CGSize.zero
-    @Published private(set) var statsText = ""
     @Published private(set) var progressText = ""
-    @Published private(set) var connectionText = ""
+    /// The Mac's focused Accessibility element is a text field.
+    @Published private(set) var textToolsAvailable = false
+    @Published private(set) var canClearText = false
+    @Published private(set) var textInputFocused = false
+    /// Bumps when that element changes, including from one text field to another.
+    @Published private(set) var textFocusGeneration: UInt32 = 0
 
     let renderer = VideoRenderer()
 
@@ -46,9 +50,6 @@ final class ClientSession: ObservableObject {
     private var roundTripMicros: UInt64 = 0
     private var reportedCompleted: UInt64 = 0
     private var reportedDropped: UInt64 = 0
-    private var bytesSinceStats = 0
-    private var framesSinceStats = 0
-    private var lastStatsMicros: UInt64 = 0
 
     // MARK: - Public API (main thread)
 
@@ -56,6 +57,10 @@ final class ClientSession: ObservableObject {
     func connect(to mac: PeerDevice, cloud: CloudServices, forceRelay: Bool) {
         state = .connecting
         progressText = "Finding a route to \(mac.name)…"
+        textInputFocused = false
+        textToolsAvailable = false
+        canClearText = false
+        textFocusGeneration = 0
         renderer.reset()
         let options = forceRelay ? IceAgent.Options.relayOnly : IceAgent.Options()
         let hello = makeHello()
@@ -95,6 +100,10 @@ final class ClientSession: ObservableObject {
     func connect(host: String, port: UInt16) {
         state = .connecting
         progressText = "Connecting to \(host)…"
+        textInputFocused = false
+        textToolsAvailable = false
+        canClearText = false
+        textFocusGeneration = 0
         renderer.reset()
         let hello = makeHello()
 
@@ -107,6 +116,10 @@ final class ClientSession: ObservableObject {
     func disconnect() {
         queue.async { [self] in teardown(sendBye: true) }
         state = .idle
+        textInputFocused = false
+        textToolsAvailable = false
+        canClearText = false
+        textFocusGeneration = 0
         renderer.reset()
     }
 
@@ -165,8 +178,6 @@ final class ClientSession: ObservableObject {
         channel.onClose = { [weak self] reason in self?.fail(reason) }
         channel.start()
         self.channel = channel
-        let description = channel.isEncrypted ? channel.remoteDescription : "Unencrypted, \(channel.remoteDescription)"
-        DispatchQueue.main.async { [weak self] in self?.connectionText = description }
         startTimer()
     }
 
@@ -232,7 +243,6 @@ final class ClientSession: ObservableObject {
             )))
             reportedCompleted = completed
             reportedDropped = dropped
-            publishStats(now: now)
         }
 
         if now &- lastHeardMicros > 5_000_000 {
@@ -259,10 +269,8 @@ final class ClientSession: ObservableObject {
             if firstAck { requestKeyframe(now: now) }
 
         case let .videoFragment(fragment):
-            bytesSinceStats += fragment.payload.count
             switch reassembler.insert(fragment, arrivalMicros: now) {
             case let .frame(frame):
-                framesSinceStats += 1
                 DispatchQueue.main.async { [weak self] in
                     guard let self else { return }
                     if !self.renderer.render(frame) {
@@ -284,6 +292,16 @@ final class ClientSession: ObservableObject {
         case .bye:
             fail("The Mac ended the session.")
 
+        case let .textInputFocus(focused, generation, tools, canClear):
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                if self.textFocusGeneration != 0, Int32(bitPattern: generation &- self.textFocusGeneration) < 0 { return }
+                if self.textToolsAvailable != tools { self.textToolsAvailable = tools }
+                if self.canClearText != canClear { self.canClearText = canClear }
+                if self.textInputFocused != focused { self.textInputFocused = focused }
+                if self.textFocusGeneration != generation { self.textFocusGeneration = generation }
+            }
+
         case .hello, .keyframeRequest, .input, .ping, .report, .viewport:
             break
         }
@@ -300,25 +318,12 @@ final class ClientSession: ObservableObject {
         channel?.send(.keyframeRequest)
     }
 
-    private func publishStats(now: UInt64) {
-        let seconds = max(Double(now &- lastStatsMicros) / 1_000_000, 0.001)
-        let text = String(
-            format: "%.0f fps · %.1f Mbps · %.0f ms · %llu lost",
-            Double(framesSinceStats) / seconds,
-            Double(bytesSinceStats) * 8 / seconds / 1_000_000,
-            Double(roundTripMicros) / 1000,
-            reassembler.framesDropped
-        )
-        framesSinceStats = 0
-        bytesSinceStats = 0
-        lastStatsMicros = now
-        DispatchQueue.main.async { [weak self] in self?.statsText = text }
-    }
-
     private func fail(_ reason: String) {
         teardown(sendBye: false)
         DispatchQueue.main.async { [weak self] in
             self?.state = .failed(reason)
+            self?.textInputFocused = false
+            self?.textFocusGeneration = 0
             self?.renderer.reset()
         }
     }

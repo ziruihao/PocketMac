@@ -218,7 +218,11 @@ struct HostMenuView: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
-            if let description = controller.status.displayDescription {
+            if let resolution = controller.resolution, !controller.mirrorMainDisplay,
+               resolution.modes.count > 1 {
+                ResolutionSlider(controller: controller, resolution: resolution)
+                    .id(controller.status.displayGeneration)
+            } else if let description = controller.status.displayDescription {
                 Text(description).font(.system(.caption, design: .monospaced))
             }
         }
@@ -239,6 +243,50 @@ struct HostMenuView: View {
         if let rtt = s.roundTripMillis { parts.append(String(format: "RTT %.0f ms", rtt)) }
         parts.append("\(s.framesSent) frames")
         return parts.joined(separator: " · ")
+    }
+}
+
+private struct ResolutionSlider: View {
+    @ObservedObject var controller: HostController
+    let resolution: DisplayResolution
+    @State private var preview: Int?
+    @State private var dragging = false
+
+    var body: some View {
+        let index = min(preview ?? controller.resolutionIndex, resolution.modes.count - 1)
+        let label = DisplayResolution.label(resolution.modes[index])
+        VStack(spacing: 3) {
+            HStack {
+                Text("Resolution")
+                Spacer()
+                Text(label).monospacedDigit()
+            }
+            Slider(value: Binding(
+                get: { Double(index) },
+                set: { value in
+                    if dragging { preview = Int(value.rounded()) }
+                    else { controller.selectResolution(Int(value.rounded())) }
+                }
+            ), in: 0...Double(resolution.modes.count - 1), step: 1) { editing in
+                dragging = editing
+                if !editing, let preview {
+                    controller.selectResolution(preview)
+                    self.preview = nil
+                }
+            }
+            .accessibilityLabel("Virtual display resolution")
+            .accessibilityValue(label)
+            HStack {
+                Text("Larger text")
+                Spacer()
+                Text("More space")
+            }
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            if let error = controller.resolutionError {
+                Text(error).font(.caption).foregroundStyle(.red)
+            }
+        }
     }
 }
 

@@ -102,6 +102,8 @@ targets:
           - UIInterfaceOrientationPortrait
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
+        NSMicrophoneUsageDescription: PocketMac uses the microphone when you tap Dictate to type on your Mac.
+        NSSpeechRecognitionUsageDescription: PocketMac transcribes your speech on this iPhone and sends the finished text to your Mac.
         NSLocalNetworkUsageDescription: PocketMac connects directly to your Mac to stream its screen and send keyboard and trackpad input.
         UIBackgroundModes:
           - remote-notification
