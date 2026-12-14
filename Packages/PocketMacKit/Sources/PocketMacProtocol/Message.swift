@@ -123,7 +123,7 @@ public enum Message: Equatable {
     /// Host → client. `focused` is true when the Accessibility focused element is a
     /// text input. `generation` increments when that element changes, including
     /// from one text field to another, so a resent copy does not look new.
-    case textInputFocus(focused: Bool, generation: UInt32)
+    case textInputFocus(focused: Bool, generation: UInt32, tools: Bool = false, canClear: Bool = false)
 
     private enum TypeCode: UInt8 {
         case hello = 1, helloAck, videoFragment, keyframeRequest, input, inputAck, ping, pong, report, bye, viewport
@@ -188,10 +188,14 @@ public enum Message: Equatable {
         case let .viewport(v):
             w.write(TypeCode.viewport.rawValue)
             v.encode(into: &w)
-        case let .textInputFocus(focused, generation):
+        case let .textInputFocus(focused, generation, tools, canClear):
             w.write(TypeCode.textInputFocus.rawValue)
             w.write(focused)
             w.write(generation)
+            // Older clients read only the prefix. Never send new reliable input
+            // kinds to a host that hasn't advertised support for them.
+            w.write(tools)
+            w.write(canClear)
         }
         return w.data
     }
@@ -257,7 +261,11 @@ public enum Message: Equatable {
         case .viewport:
             return .viewport(try Viewport.decode(from: &r))
         case .textInputFocus:
-            return .textInputFocus(focused: try r.readBool(), generation: try r.readUInt32())
+            let focused = try r.readBool()
+            let generation = try r.readUInt32()
+            let tools = r.remaining > 0 ? try r.readBool() : false
+            return .textInputFocus(focused: focused, generation: generation, tools: tools,
+                                   canClear: r.remaining > 0 ? try r.readBool() : false)
         }
     }
 }

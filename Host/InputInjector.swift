@@ -1,3 +1,4 @@
+import ApplicationServices
 import CoreGraphics
 import Foundation
 import PocketMacProtocol
@@ -19,7 +20,22 @@ final class InputInjector {
     private var dockAxis = 0
     private var swipeTracker = DockSwipeTracker()
 
+    private(set) var editable: AXUIElement?
+    private(set) var recent: RecentText?
+    private var generation: UInt32 = 0
+    private var dictating = false
+
+    func updateFocus(_ element: AXUIElement?, generation: UInt32) {
+        editable = element
+        self.generation = generation
+        recent = nil
+        dictating = false
+    }
+
     func reset() {
+        recent = nil
+        dictating = false
+        closeScroll()
         closeMagnify()
         closeSwipe()
         swipeTracker.reset()
@@ -37,6 +53,7 @@ final class InputInjector {
     /// Ends a pinch or swipe the client stopped updating, so a lost final
     /// packet cannot leave Mission Control or a magnify stuck open.
     func closeStaleGestures(nowMicros: UInt64) {
+        if nowMicros &- lastScrollMicros > 400_000 { closeScroll() }
         guard magnifyOpen || swipeOpen else { return }
         guard nowMicros &- lastGestureMicros > 400_000 else { return }
         closeMagnify()
@@ -55,6 +72,7 @@ final class InputInjector {
                 delta: (0, 0)
             )
         case let .mouseButton(button, isDown, clickCount):
+            recent = nil
             if isDown { buttonsDown.insert(button) } else { buttonsDown.remove(button) }
             postButton(button, isDown: isDown, clickCount: clickCount)
         case let .scroll(dx, dy, phase):
@@ -66,11 +84,49 @@ final class InputInjector {
         case let .dockPinch(delta, phase):
             postDockPinch(delta, phase: phase)
         case let .key(code, isDown, eventModifiers):
+            if isDown {
+                if code == MacKeyCode.delete && eventModifiers.isEmpty, recent?.text.isEmpty == false {
+                    recent?.text.removeLast()
+                    if recent?.text.isEmpty == true { recent = nil }
+                } else { recent = nil }
+            }
             modifiers = eventModifiers
             postKey(code: code, isDown: isDown, modifiers: eventModifiers)
         case let .text(string):
-            postText(string)
+            if dictating { recent = nil }
+            dictating = false
+            insert(string)
+        case let .dictation(string, expected, first, submit):
+            guard expected == generation, let editable else { return }
+            guard first || dictating else { return }
+            guard let actual = RecentText.focusedElement(), CFEqual(actual, editable) else {
+                dictating = false
+                return
+            }
+            if first {
+                recent = nil
+                dictating = true
+            }
+            insert(string)
+            if submit {
+                recent = nil
+                dictating = false
+                postKey(code: MacKeyCode.returnKey, isDown: true, modifiers: [])
+                postKey(code: MacKeyCode.returnKey, isDown: false, modifiers: [])
+            }
+        case let .clearRecentText(expected):
+            guard expected == generation else { return }
+            recent?.clear()
+            recent = nil
+            dictating = false
         }
+    }
+
+    private func insert(_ text: String) {
+        if recent == nil, let editable { recent = RecentText(editable) }
+        recent?.text.append(text)
+        if (recent?.text.utf16.count ?? 0) > 4096 { recent = nil }
+        postText(text)
     }
 
     // MARK: - Mouse
@@ -129,25 +185,57 @@ final class InputInjector {
         event.post(tap: .cghidEventTap)
     }
 
+    private var scrollOpen = false
+    private var momentumOpen = false
+    private var lastScrollMicros: UInt64 = 0
+    private var scrollRemainder = SIMD2<Float>.zero
+
+    private func closeScroll() {
+        if scrollOpen { postScroll(dx: 0, dy: 0, phase: .ended) }
+        if momentumOpen { postScroll(dx: 0, dy: 0, phase: .momentumEnded) }
+    }
+
     private func postScroll(dx: Float, dy: Float, phase: ScrollPhase) {
+        guard dx.isFinite, dy.isFinite, abs(dx) < 1_000_000, abs(dy) < 1_000_000 else { return }
+        // Core Graphics uses different values from NSEvent. Keep direct
+        // and inertial phases separate and recover missing UDP boundaries.
+        var direct: CGScrollPhase?
+        var momentum: UInt32 = 0
+        switch phase {
+        case .none: closeScroll()
+        case .began, .changed:
+            if phase == .began || momentumOpen { closeScroll() }
+            direct = scrollOpen ? .changed : .began
+            scrollOpen = true
+        case .ended:
+            guard scrollOpen else { return }
+            direct = .ended
+            scrollOpen = false
+        case .momentumBegan, .momentumChanged:
+            if scrollOpen || phase == .momentumBegan { closeScroll() }
+            momentum = momentumOpen ? 2 : CGMomentumScrollPhase.begin.rawValue
+            momentumOpen = true
+        case .momentumEnded:
+            guard momentumOpen else { return }
+            momentum = CGMomentumScrollPhase.end.rawValue
+            momentumOpen = false
+        }
+        lastScrollMicros = MonotonicClock.nowMicros()
+        if !scrollOpen { scrollRemainder = .zero }
+        let delta = SIMD2(dx, dy) + scrollRemainder
+        let pixels = delta.rounded(.toNearestOrAwayFromZero)
+        if scrollOpen { scrollRemainder = delta - pixels }
         guard let event = CGEvent(
             scrollWheelEvent2Source: source,
             units: .pixel,
             wheelCount: 2,
-            wheel1: Int32(dy.rounded()),
-            wheel2: Int32(dx.rounded()),
+            wheel1: Int32(pixels.y),
+            wheel2: Int32(pixels.x),
             wheel3: 0
         ) else { return }
         event.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
-        // NSEvent phase values: began = 1, changed = 4, ended = 8.
-        let phaseValue: Int64
-        switch phase {
-        case .none: phaseValue = 0
-        case .began: phaseValue = 1
-        case .changed: phaseValue = 4
-        case .ended: phaseValue = 8
-        }
-        event.setIntegerValueField(.scrollWheelEventScrollPhase, value: phaseValue)
+        event.setIntegerValueField(.scrollWheelEventScrollPhase, value: Int64(direct?.rawValue ?? 0))
+        event.setIntegerValueField(.scrollWheelEventMomentumPhase, value: Int64(momentum))
         event.flags = cgFlags(modifiers)
         event.post(tap: .cghidEventTap)
     }
@@ -298,10 +386,10 @@ final class InputInjector {
         return value
     }
 
-    /// IOHID gesture phases: began 1, changed 2, ended 4. Scroll uses a different map.
+    /// IOHID gesture phases: began 1, changed 2, ended 4.
     private func hidPhase(_ phase: ScrollPhase) -> Int64 {
         switch phase {
-        case .none, .ended: return 4
+        case .none, .ended, .momentumBegan, .momentumChanged, .momentumEnded: return 4
         case .began: return 1
         case .changed: return 2
         }

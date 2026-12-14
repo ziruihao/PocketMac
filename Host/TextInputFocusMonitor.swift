@@ -5,7 +5,7 @@ import PocketMacProtocol
 /// Watches the Accessibility focused element and reports when it is a text
 /// input. Requires the same Accessibility permission as event injection.
 final class TextInputFocusMonitor {
-    var onChange: ((_ focused: Bool, _ generation: UInt32) -> Void)?
+    var onChange: ((_ focused: Bool, _ generation: UInt32, _ editable: AXUIElement?) -> Void)?
 
     private var observer: AXObserver?
     private var observedPID: pid_t?
@@ -18,6 +18,7 @@ final class TextInputFocusMonitor {
     /// Identity of the focused element, coarse enough that a one-point layout
     /// change does not look like a new field.
     private struct Signature: Equatable {
+        var element: AXUIElement?
         var focused: Bool
         var pid: Int32
         var role: String
@@ -94,21 +95,13 @@ final class TextInputFocusMonitor {
         guard next != signature else { return }
         signature = next
         generation &+= 1
-        onChange?(next.focused, generation)
+        onChange?(next.focused, generation, next.element)
     }
 
     private func currentSignature() -> Signature {
-        let empty = Signature(focused: false, pid: 0, role: "", subrole: "", label: "", bucketX: 0, bucketY: 0)
+        let empty = Signature(element: nil, focused: false, pid: 0, role: "", subrole: "", label: "", bucketX: 0, bucketY: 0)
         guard AXIsProcessTrusted() else { return empty }
-        let system = AXUIElementCreateSystemWide()
-        AXUIElementSetMessagingTimeout(system, 0.15)
-        var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(system, kAXFocusedUIElementAttribute as CFString, &value) == .success,
-              let value, CFGetTypeID(value) == AXUIElementGetTypeID() else {
-            return empty
-        }
-        let element = unsafeBitCast(value, to: AXUIElement.self)
-        AXUIElementSetMessagingTimeout(element, 0.15)
+        guard let element = RecentText.focusedElement() else { return empty }
         let role = copyString(element, kAXRoleAttribute)
         let subrole = copyString(element, kAXSubroleAttribute)
         var pid: pid_t = 0
@@ -131,6 +124,7 @@ final class TextInputFocusMonitor {
             bucketY = 0
         }
         return Signature(
+            element: focused && subrole != "AXSecureTextField" && role != "AXSecureTextField" ? element : nil,
             focused: focused,
             pid: pid,
             role: role,

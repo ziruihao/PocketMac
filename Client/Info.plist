@@ -22,6 +22,10 @@
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>PocketMac connects directly to your Mac to stream its screen and send keyboard and trackpad input.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>PocketMac uses the microphone when you tap Dictate to type on your Mac.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>PocketMac transcribes your speech on this iPhone and sends the finished text to your Mac.</string>
 	<key>PocketMacCloudKitContainer</key>
 	<string>$(POCKETMAC_CLOUDKIT_CONTAINER)</string>
 	<key>PocketMacTurnAppToken</key>

@@ -24,6 +24,10 @@ public enum ScrollPhase: UInt8, CaseIterable {
     case began = 1
     case changed = 2
     case ended = 3
+    // Only scroll wheel events carry momentum.
+    case momentumBegan = 4
+    case momentumChanged = 5
+    case momentumEnded = 6
 }
 
 public enum InputEvent: Equatable {
@@ -50,18 +54,21 @@ public enum InputEvent: Equatable {
     case key(code: UInt16, isDown: Bool, modifiers: ModifierFlags)
     /// Literal text, injected as a Unicode string independent of keyboard layout.
     case text(String)
+    /// Final dictation only. Guard against a focus change during transcription.
+    case dictation(String, generation: UInt32, first: Bool, submit: Bool)
+    case clearRecentText(generation: UInt32)
 
     /// Whether the event must arrive, in order. Pointer motion and continuous
     /// gestures are superseded by the next event, so they are sent fire-and-forget.
     public var requiresReliableDelivery: Bool {
         switch self {
         case .mouseMove, .mouseMoveAbsolute, .scroll, .magnify, .swipe, .dockPinch: return false
-        case .mouseButton, .key, .text: return true
+        case .mouseButton, .key, .text, .dictation, .clearRecentText: return true
         }
     }
 
     private enum Kind: UInt8 {
-        case mouseMove = 1, mouseMoveAbsolute, mouseButton, scroll, key, text, magnify, swipe, dockPinch
+        case mouseMove = 1, mouseMoveAbsolute, mouseButton, scroll, key, text, magnify, swipe, dockPinch, dictation, clearRecentText
     }
 
     func encode(into writer: inout ByteWriter) {
@@ -102,6 +109,15 @@ public enum InputEvent: Equatable {
             writer.write(code)
             writer.write(isDown)
             writer.write(modifiers.rawValue)
+        case let .dictation(string, generation, first, submit):
+            writer.write(Kind.dictation.rawValue)
+            writer.write(generation)
+            writer.write(first)
+            writer.write(submit)
+            writer.writeString(string)
+        case let .clearRecentText(generation):
+            writer.write(Kind.clearRecentText.rawValue)
+            writer.write(generation)
         case let .text(string):
             writer.write(Kind.text.rawValue)
             writer.writeString(string)
@@ -143,6 +159,13 @@ public enum InputEvent: Equatable {
                 isDown: try reader.readBool(),
                 modifiers: ModifierFlags(rawValue: try reader.readUInt32())
             )
+        case .dictation:
+            let generation = try reader.readUInt32()
+            let first = try reader.readBool()
+            let submit = try reader.readBool()
+            return .dictation(try reader.readString(), generation: generation, first: first, submit: submit)
+        case .clearRecentText:
+            return .clearRecentText(generation: try reader.readUInt32())
         case .text:
             return .text(try reader.readString())
         }

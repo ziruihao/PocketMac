@@ -1,3 +1,4 @@
+import ApplicationServices
 import CoreGraphics
 import CoreMedia
 import Foundation
@@ -21,7 +22,8 @@ final class HostSession: @unchecked Sendable {
         var bitrate = 0
         var roundTripMillis: Double?
         var framesSent: UInt64 = 0
-        /// What the phone is seeing, e.g. "Virtual display 603×655 pt".
+        var virtualDisplayID: CGDirectDisplayID?
+        var displayGeneration = 0
         var displayDescription: String?
         var lastError: String?
     }
@@ -114,8 +116,8 @@ final class HostSession: @unchecked Sendable {
                 self.publish()
             }
         }
-        focusMonitor.onChange = { [weak self] focused, generation in
-            self?.queue.async { self?.setTextInputFocus(focused, generation: generation) }
+        focusMonitor.onChange = { [weak self] focused, generation, editable in
+            self?.queue.async { self?.setTextInputFocus(focused, generation: generation, editable: editable) }
         }
         if Thread.isMainThread {
             focusMonitor.start()
@@ -274,9 +276,11 @@ final class HostSession: @unchecked Sendable {
             case .unreliable:
                 injector.handle(envelope.event)
             case let .reliable(sequence):
+                let couldClear = injector.recent != nil
                 for event in receiver.receive(sequence: sequence, event: envelope.event) {
                     injector.handle(event)
                 }
+                if couldClear != (injector.recent != nil) { sendTextInputFocus() }
                 channel.send(.inputAck(nextExpected: receiver.nextExpected))
             }
         case let .ping(timestamp):
@@ -368,7 +372,8 @@ final class HostSession: @unchecked Sendable {
         publish()
     }
 
-    private func setTextInputFocus(_ focused: Bool, generation: UInt32) {
+    private func setTextInputFocus(_ focused: Bool, generation: UInt32, editable: AXUIElement?) {
+        injector.updateFocus(editable, generation: generation)
         textInputFocused = focused
         textFocusGeneration = generation
         sendTextInputFocus()
@@ -376,7 +381,8 @@ final class HostSession: @unchecked Sendable {
 
     private func sendTextInputFocus() {
         guard let client else { return }
-        client.send(.textInputFocus(focused: textInputFocused, generation: textFocusGeneration))
+        client.send(.textInputFocus(focused: textInputFocused, generation: textFocusGeneration,
+                                    tools: injector.editable != nil, canClear: injector.recent != nil))
         lastFocusSentMicros = MonotonicClock.nowMicros()
     }
 
@@ -416,7 +422,7 @@ final class HostSession: @unchecked Sendable {
                         maxHeight: size.pixelHeight,
                         frameRate: frameRate
                     )
-                    description = "Virtual display \(size.pointWidth)×\(size.pointHeight) pt"
+                    description = "Virtual display"
                 } catch {
                     fallbackReason = error.localizedDescription
                 }
@@ -436,6 +442,7 @@ final class HostSession: @unchecked Sendable {
             guard let result = started else { return }
             let shownDescription = description
             let failure = fallbackReason
+            let activeVirtualID = virtualSize != nil && failure == nil ? result.displayID : nil
             self?.queue.async {
                 guard let self, generation == self.captureGeneration, self.client != nil else { return }
                 if let failure {
@@ -447,6 +454,8 @@ final class HostSession: @unchecked Sendable {
                 if movedDisplay { self.injector.centerCursor() }
                 self.status.streamWidth = result.pixelWidth
                 self.status.streamHeight = result.pixelHeight
+                self.status.virtualDisplayID = activeVirtualID
+                self.status.displayGeneration = generation
                 self.status.displayDescription = shownDescription
                 self.markApplied(revision)
                 self.encoder.requestKeyframe()
@@ -501,6 +510,7 @@ final class HostSession: @unchecked Sendable {
         status.streamWidth = 0
         status.streamHeight = 0
         status.roundTripMillis = nil
+        status.virtualDisplayID = nil
         status.displayDescription = nil
     }
 

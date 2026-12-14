@@ -3,14 +3,13 @@ import PocketMacProtocol
 import SwiftUI
 import UIKit
 
-/// Portrait = laptop mode (desktop on top, a full trackpad below). While a text
-/// field is focused on the Mac, the keyboard sits in that area at its normal
-/// height with a trackpad strip along the bottom.
+/// Portrait keeps the trackpad visible until the user requests the keyboard.
 /// Landscape = plain desktop view where the whole screen is a trackpad, not laptop mode.
 /// Orientation is inferred from the available size rather than a posture API,
 /// so this also works if a hinge/posture API replaces the trigger later.
 struct StreamScreen: View {
     @ObservedObject var session: ClientSession
+    @State private var showKeyboard = false
     @Environment(\.displayScale) private var displayScale
 
     var body: some View {
@@ -22,7 +21,7 @@ struct StreamScreen: View {
                     VStack(spacing: 0) {
                         desktop(trackpadOverlay: false)
                             .frame(height: desktopSize.height)
-                        LaptopDeck(session: session)
+                        LaptopDeck(session: session, showKeyboard: $showKeyboard)
                             .frame(height: geo.size.height / 2)
                             .zIndex(1)
                     }
@@ -37,7 +36,7 @@ struct StreamScreen: View {
             }
         }
         .background(Color.black)
-        .ignoresSafeArea(.container, edges: .all)
+        .ignoresSafeArea(.all, edges: .all)
         .statusBarHidden()
         .persistentSystemOverlays(.hidden)
         // Otherwise iOS holds back touches near screen edges to check for system swipes.
@@ -48,102 +47,110 @@ struct StreamScreen: View {
         ZStack(alignment: .topTrailing) {
             VideoDisplayView(renderer: session.renderer)
             if trackpadOverlay {
-                TrackpadView(onEvent: session.send)
+                TrackpadView(onEvent: session.send, disconnect: session.disconnect, overVideo: true)
             }
-            SessionBadge(session: session)
-                .padding(8)
+            if !trackpadOverlay && showKeyboard {
+                // Dismiss locally without sending a Mac click.
+                Button { showKeyboard = false } label: {
+                    Color.clear.contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Dismiss keyboard")
+            }
         }
         .clipped()
     }
 }
 
-/// Bottom half in laptop mode. A trackpad fills it until the Mac focuses a text
-/// field. The keyboard then keeps a normal aspect ratio, and the space under it
-/// is a trackpad strip with the same gestures. A press that swipes up, or
-/// Trackpad, shows the full surface again while the field stays focused.
-/// The keyboard returns on the next focus change.
+/// Field focus reveals dictation tools without taking over the trackpad.
 private struct LaptopDeck: View {
     @ObservedObject var session: ClientSession
-    @State private var trackpadOverride = false
+    @Binding var showKeyboard: Bool
+    @State private var useInlineTrackpad = false
+    @StateObject private var speech = Dictation()
+    @Environment(\.scenePhase) private var scenePhase
 
-    private var showKeyboard: Bool { session.textInputFocused && !trackpadOverride }
+    private var tools: TrackpadTools? {
+        guard session.textInputFocused, session.textToolsAvailable else { return nil }
+        let generation = session.textFocusGeneration
+        return TrackpadTools(speech: speech, generation: generation, canClear: session.canClearText,
+                             send: session.send) { text, submit in
+            guard session.textInputFocused, session.textFocusGeneration == generation,
+                  session.textToolsAvailable else { return }
+            NativeTyping.dictation(text, generation: generation, submit: submit).forEach(session.send)
+        }
+    }
+
+    private func openKeyboard() {
+        speech.cancel()
+        showKeyboard = true
+    }
+
+    private func trackpadEvent(_ event: InputEvent) {
+        if case .mouseButton(_, true, _) = event, speech.phase != .idle { speech.cancel() }
+        session.send(event)
+    }
 
     var body: some View {
-        GeometryReader { geo in
+        ZStack(alignment: .topTrailing) {
+            Color.black
             if showKeyboard {
-                let barHeight: CGFloat = 32
-                let minStrip: CGFloat = 56
-                let natural = CGFloat(KeyboardLayout.naturalHeight(
-                    width: Double(max(geo.size.width - 8, 1)),
-                    spacing: 4
-                ))
-                let keyboardHeight = min(natural, max(geo.size.height - barHeight - minStrip, 1))
-                VStack(spacing: 0) {
-                    HStack {
-                        Text("Typing")
-                            .foregroundStyle(.white.opacity(0.55))
-                        Spacer()
-                        Button("Trackpad") { trackpadOverride = true }
-                            .buttonStyle(.plain)
-                            .foregroundStyle(.white.opacity(0.9))
-                    }
-                    .font(.system(size: 13, weight: .semibold))
-                    .padding(.horizontal, 12)
-                    .frame(height: barHeight)
-                    KeyboardView(send: session.send, onSwipeUp: { trackpadOverride = true })
-                        .padding(.horizontal, 4)
-                        .frame(height: keyboardHeight)
-                    TrackpadView(onEvent: session.send)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .background(Color(white: 0.13))
-                        .overlay(alignment: .top) {
-                            Rectangle()
-                                .fill(Color.white.opacity(0.14))
-                                .frame(height: 1)
-                        }
+                NativeKeyboard(send: session.send, dismiss: { showKeyboard = false })
+                    .id(session.textFocusGeneration)
+            } else if useInlineTrackpad {
+                TrackpadView(onEvent: trackpadEvent, disconnect: session.disconnect, tools: tools, message: speech.message)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background { TrackpadSheet() }
+                Button(action: openKeyboard) {
+                    Image(systemName: "keyboard")
+                        .frame(width: 44, height: 44)
+                        .background(.white.opacity(0.12), in: Circle())
                 }
+                .foregroundStyle(.white)
+                .accessibilityLabel("Show keyboard")
+                .padding(10)
             } else {
-                TrackpadView(onEvent: session.send)
+                TrackpadInput(send: trackpadEvent, disconnect: session.disconnect,
+                              showKeyboard: openKeyboard,
+                              unavailable: { useInlineTrackpad = true }, tools: tools, message: speech.message)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(white: showKeyboard ? 0.08 : 0.13))
+        .onChange(of: session.textFocusGeneration) { _, _ in speech.cancel() }
         .onChange(of: session.textInputFocused) { _, focused in
-            if !focused { trackpadOverride = false }
+            if !focused { speech.cancel(); showKeyboard = false }
         }
-        .onChange(of: session.textFocusGeneration) { _, _ in
-            trackpadOverride = false
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .background || (phase == .inactive && speech.phase == .listening) { speech.cancel() }
         }
+        .onDisappear { speech.cancel(); showKeyboard = false }
     }
 }
 
-private struct SessionBadge: View {
-    @ObservedObject var session: ClientSession
-    @State private var expanded = false
+/// Match the dark keyboard over black. The upper corners belong to the
+/// sheet, while the lower pair follows the device's display corners.
+private struct TrackpadSheet: View {
+    @Environment(\.displayScale) private var scale
 
     var body: some View {
-        HStack(spacing: 6) {
-            if expanded {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(session.statsText)
-                    Text(session.connectionText)
-                        .foregroundStyle(.white.opacity(0.7))
-                }
-                .font(.system(size: 11, design: .monospaced))
-                .foregroundStyle(.white)
-                Button("Disconnect") { session.disconnect() }
-                    .font(.system(size: 12, weight: .semibold))
+        corners
+            .fill(Color(white: 32.0 / 255.0))
+            .overlay {
+                corners.stroke(
+                    LinearGradient(colors: [.white.opacity(0.13), .clear],
+                                   startPoint: .top, endPoint: .center),
+                    lineWidth: 6 / scale
+                )
             }
-            Button {
-                expanded.toggle()
-            } label: {
-                Image(systemName: expanded ? "xmark.circle.fill" : "ellipsis.circle.fill")
-                    .font(.system(size: 18))
-                    .foregroundStyle(.white.opacity(0.8))
-            }
+            .clipShape(corners)
+            .allowsHitTesting(false)
+    }
+
+    private var corners: AnyShape {
+        if #available(iOS 26, *) {
+            return AnyShape(ConcentricRectangle(topLeadingCorner: .fixed(28), topTrailingCorner: .fixed(28)))
         }
-        .padding(6)
-        .background(.black.opacity(expanded ? 0.6 : 0.25), in: Capsule())
+        return AnyShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
     }
 }
 

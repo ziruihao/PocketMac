@@ -36,6 +36,10 @@ final class HostController: ObservableObject {
     }
     let virtualDisplaySupported = VirtualDisplayController.isSupported
 
+    @Published private(set) var resolution: DisplayResolution?
+    @Published private(set) var resolutionIndex = 0
+    @Published private(set) var resolutionError: String?
+
     private let session: HostSession
     private var cloud: CloudServices?
     private var responder: RemoteSessionResponder?
@@ -52,7 +56,13 @@ final class HostController: ObservableObject {
         mirrorMainDisplay = mirror
         session = HostSession(displayMode: mirror ? .mirrorMainDisplay : .virtualDisplay)
         session.onStatus = { [weak self] status in
-            DispatchQueue.main.async { self?.status = status }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                let changed = self.status.displayGeneration != status.displayGeneration ||
+                    self.status.virtualDisplayID != status.virtualDisplayID
+                self.status = status
+                if changed { self.refreshResolution() }
+            }
         }
         refresh()
         // Permissions are granted in System Settings while the app runs; poll so the menu stays current.
@@ -62,6 +72,30 @@ final class HostController: ObservableObject {
         session.start()
         startCloud()
         applyDebugListener()
+    }
+
+    private func refreshResolution() {
+        resolutionError = nil
+        resolution = status.virtualDisplayID.flatMap {
+            DisplayResolution(displayID: $0, width: status.streamWidth, height: status.streamHeight)
+        }
+        guard let resolution else { return }
+        let saved = UserDefaults.standard.integer(forKey: resolution.preferenceKey)
+        resolutionIndex = resolution.currentIndex ?? 0
+        if let index = resolution.modes.firstIndex(where: { $0.width == saved }) {
+            selectResolution(index)
+        }
+    }
+
+    func selectResolution(_ index: Int) {
+        guard let resolution, !mirrorMainDisplay else { return }
+        guard resolution.apply(index) else {
+            resolutionError = "macOS couldn’t switch resolutions."
+            return
+        }
+        resolutionError = nil
+        resolutionIndex = index
+        UserDefaults.standard.set(resolution.modes[index].width, forKey: resolution.preferenceKey)
     }
 
     var port: UInt16 {
