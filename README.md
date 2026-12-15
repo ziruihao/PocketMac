@@ -2,6 +2,11 @@
 
 Stream your Mac desktop to a foldable iPhone held half-folded like a mini laptop: the top half shows the screen, the bottom half has a keyboard and trackpad.
 
+<p align="center">
+  <img src="docs/media/pocketmac.jpg" width="45%" alt="PocketMac showing a Mac desktop above the keyboard on a half-folded iPhone">
+  <img src="docs/media/pocketmac-preview.gif" width="53%" alt="A swipe spins the 3D MacBook preview on PocketMac’s connection screen">
+</p>
+
 The phone finds your Mac through iCloud and connects from anywhere: same Wi-Fi, cellular, or another network. Devices signed in to the same Apple ID pair automatically. Connections use ICE (STUN hole punching) and fall back to a Cloudflare TURN relay, and the stream and input are end-to-end encrypted with per-device keys (Noise KK). A plaintext manual-IP mode remains as a debug option.
 
 By default the Mac gives the phone its own virtual display sized to the phone's desktop area (with a menu toggle to mirror the main display instead).
